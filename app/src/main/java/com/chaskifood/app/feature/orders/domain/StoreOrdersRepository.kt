@@ -171,6 +171,8 @@ sealed interface MarkOrderReadyResult {
 sealed interface SimulatedStoreDeliveryResult {
     data object Updated:SimulatedStoreDeliveryResult
     data object StateChanged:SimulatedStoreDeliveryResult
+    /** HU21 P1-a: 409 RIDER_MANAGED — the order (or its store, in the Rider pilot scope) belongs to Chaski Rider. */
+    data object RiderManaged:SimulatedStoreDeliveryResult
     data object AccessDenied:SimulatedStoreDeliveryResult
     data object AuthenticationRequired:SimulatedStoreDeliveryResult
     data object NotFound:SimulatedStoreDeliveryResult

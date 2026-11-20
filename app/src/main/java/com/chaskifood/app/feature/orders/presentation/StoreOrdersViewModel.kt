@@ -128,6 +128,9 @@ class StoreOrdersViewModel @Inject constructor(private val repository:StoreOrder
                 SimulatedStoreDeliveryResult.Updated->{mutable.update{it.copy(respondingOrderId=null)};fetch(expected,null)}
                 SimulatedStoreDeliveryResult.StateChanged,SimulatedStoreDeliveryResult.NotFound->
                     mutable.update{it.copy(respondingOrderId=null,message="El pedido cambió. Actualiza la bandeja.")}
+                // The server state wins: reload the inbox and keep the explanation as the notice of that reload.
+                SimulatedStoreDeliveryResult.RiderManaged->{mutable.update{it.copy(respondingOrderId=null)}
+                    fetch(expected,null,RIDER_MANAGED_NOTICE)}
                 SimulatedStoreDeliveryResult.AccessDenied,SimulatedStoreDeliveryResult.AuthenticationRequired,
                 SimulatedStoreDeliveryResult.StaleContext->{context=null;mutable.value=StoreOrdersUiState(loading=false,
                     accessDenied=true,message="Tu autorización cambió.")}
@@ -342,3 +345,6 @@ class StoreOrdersViewModel @Inject constructor(private val repository:StoreOrder
         }
     }
 }
+
+/** HU21 P1-a: shown when foodApi rejects a Food simulation with 409 RIDER_MANAGED. */
+internal const val RIDER_MANAGED_NOTICE="Este pedido lo gestiona Chaski Rider. El recojo no puede simularse desde Food."

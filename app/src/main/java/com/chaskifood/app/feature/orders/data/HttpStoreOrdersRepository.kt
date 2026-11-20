@@ -32,7 +32,8 @@ internal class HttpStoreOrdersRepository @Inject constructor(private val api:Sto
                 401->SimulatedStoreDeliveryResult.AuthenticationRequired
                 403->SimulatedStoreDeliveryResult.AccessDenied
                 404->SimulatedStoreDeliveryResult.NotFound
-                409->SimulatedStoreDeliveryResult.StateChanged
+                409->if(errorCode(response.errorBody()?.string())=="RIDER_MANAGED")SimulatedStoreDeliveryResult.RiderManaged
+                    else SimulatedStoreDeliveryResult.StateChanged
                 else->SimulatedStoreDeliveryResult.Unavailable
             }
         }?:SimulatedStoreDeliveryResult.Unavailable }catch(e:CancellationException){throw e}

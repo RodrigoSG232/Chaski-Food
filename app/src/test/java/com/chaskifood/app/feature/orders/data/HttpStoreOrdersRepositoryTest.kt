@@ -29,6 +29,7 @@ class HttpStoreOrdersRepositoryTest {
         { _, _ -> Response.error(503,"{}".toResponseBody())},
         extension:suspend (String,JsonObject)->Response<PreparationExtensionResponse> = { _, _ -> Response.error(503,"{}".toResponseBody())},
         verify:suspend (String,JsonObject)->Response<PickupVerificationResponse> = { _, _ -> Response.error(503,"{}".toResponseBody())},
+        simulate:suspend (String)->Response<StoreOrderDecisionResponse> = { _ -> Response.error(503,"{}".toResponseBody())},
         block:suspend(String?)->Response<StoreOrdersResponse>)=object:StoreOrdersApi {
         override suspend fun verifyPickup(storeId:String,orderId:String,authorization:String,body:JsonObject):Response<PickupVerificationResponse> {
             assertEquals("store",storeId);assertEquals("Bearer fixture-token",authorization);return verify(orderId,body)
@@ -44,8 +45,9 @@ class HttpStoreOrdersRepositoryTest {
         }
         override suspend fun markReady(storeId:String,orderId:String,authorization:String,body:JsonObject)=
             Response.error<StoreOrderDecisionResponse>(503,"{}".toResponseBody())
-        override suspend fun simulatePickup(storeId:String,orderId:String,authorization:String,body:JsonObject)=
-            Response.error<StoreOrderDecisionResponse>(503,"{}".toResponseBody())
+        override suspend fun simulatePickup(storeId:String,orderId:String,authorization:String,body:JsonObject):Response<StoreOrderDecisionResponse> {
+            assertEquals("store",storeId);assertEquals("Bearer fixture-token",authorization);return simulate(orderId)
+        }
         override suspend fun simulateArrival(storeId:String,orderId:String,authorization:String,body:JsonObject)=
             Response.error<StoreOrderDecisionResponse>(503,"{}".toResponseBody())
     }
@@ -191,5 +193,18 @@ class HttpStoreOrdersRepositoryTest {
         val attempt=PickupVerificationAttempt("0b8f1a52-3c4d-4e5f-8a6b-7c8d9e0f1a2b","0427","asg-1",2)
         assertFalse(attempt.toString().contains("0427"))
         for(bad in listOf("427","04a7","")) assertThrows(IllegalArgumentException::class.java){PickupVerificationAttempt(attempt.operationId,bad,"asg-1",2)}
+    }
+    // ---- HU21 P1-a: Food simulation rejected because Chaski Rider manages the order
+    @Test fun simulationConflictDistinguishesRiderManagedFromOtherConflicts()=runTest {
+        val id="a".repeat(64)
+        fun repo(code:Int,body:String)=HttpStoreOrdersRepository(api(simulate={assertEquals(id,it);Response.error(code,body.toResponseBody())})
+            {Response.success(valid())},tokens,source)
+        assertEquals(SimulatedStoreDeliveryResult.RiderManaged,repo(409,"""{"error":"RIDER_MANAGED"}""").simulatePickup(context,id))
+        for(body in listOf("""{"error":"ORDER_STATE_CHANGED"}""","{}","not json"))
+            assertEquals(SimulatedStoreDeliveryResult.StateChanged,repo(409,body).simulatePickup(context,id))
+        assertEquals(SimulatedStoreDeliveryResult.Unavailable,repo(503,"""{"error":"RIDER_MANAGED"}""").simulatePickup(context,id))
+        val ok=HttpStoreOrdersRepository(api(simulate={Response.success(StoreOrderDecisionResponse(1,"UPDATED","IN_DELIVERY"))})
+            {Response.success(valid())},tokens,source)
+        assertEquals(SimulatedStoreDeliveryResult.Updated,ok.simulatePickup(context,id))
     }
 }
