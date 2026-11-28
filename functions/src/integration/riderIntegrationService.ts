@@ -131,6 +131,8 @@ export class RiderIntegrationService{
       const publicReview=publicCollectionReview(collectionReview??undefined);
       if(nextSecurity)update.pickupSecurity=storedPickupSecurity(nextSecurity);
       if(nextStatus!==order.status)update.status=nextStatus;
+      // D-C3 (HU28): physical pickup time, written only by the PICKED_UP transition (never by PIN verification, never backfilled).
+      if(event.eventType==="PICKED_UP"&&nextStatus==="IN_DELIVERY"&&order.status!=="IN_DELIVERY")update.pickedUpAt=at;
       if(nextStatus==="COMPLETED")update.completedAt=at;
       tx.update(orderRef,update as Record<string,any>);
       tx.create(eventRef,{schemaVersion:1,...event,payloadHash:hash,receivedAt,

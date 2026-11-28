@@ -76,8 +76,15 @@ test("acceptance, pickup, GPS/ETA, temporary loss and valid delivery through rea
   assert.equal((await event(hu23Event(id, "COMPLETED_SUCCESSFULLY", 2))).status, 409);
   assert.equal((await event(hu23Event(id, "PICKED_UP", 2))).status, 409); // E2: no store verification yet
   await db.doc("food_orders/" + id).update(hu23Verification());
-  assert.equal((await event(hu23Event(id, "PICKED_UP", 2))).status, 200);
+  assert.equal((await db.doc("food_orders/" + id).get()).get("pickedUpAt"), undefined); // PIN verified is not a pickup
+  const pickedUp = hu23Event(id, "PICKED_UP", 2);
+  assert.equal((await event(pickedUp)).status, 200);
   assert.equal((await db.doc("order_events/" + buyerNoticeEventId(id,"ORDER_PICKED_UP",2)).get()).get("buyerUid"),uid);
+  // D-C3: the physical pickup time is recorded once by PICKED_UP (not by the PIN verification) and survives retries.
+  const pickedUpAt = (await db.doc("food_orders/" + id).get()).get("pickedUpAt");
+  assert.ok(pickedUpAt instanceof Timestamp);
+  assert.equal((await event(pickedUp)).status, 200); // identical retry
+  assert.equal((await db.doc("food_orders/" + id).get()).get("pickedUpAt").toMillis(), pickedUpAt.toMillis());
   assert.equal((await read(id)).body.position, null);
   const sample = hu23Sample(1);
   assert.equal((await gps(id, sample)).status, 200);

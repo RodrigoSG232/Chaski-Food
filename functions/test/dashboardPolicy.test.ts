@@ -10,8 +10,11 @@ const row=(id:string,storeId:string,createdAt:string,more:Record<string,unknown>
 
 test("dashboard query accepts only bounded days and valid identifiers",()=>{
   assert.deepEqual(parseDashboardQuery({businessId:"business",days:"30",storeId:"store"}),
-    {businessId:"business",days:30,storeId:"store"});
-  for(const bad of [{days:"31"},{days:["7"]},{storeId:"../secret"},{extra:"x"},{businessId:"../secret"}])
+    {businessId:"business",days:30,storeId:"store",view:null});
+  // D-C1: the three v2 dashboards are selected by view; any other value is rejected.
+  for(const view of ["sales","operations","products"])
+    assert.equal(parseDashboardQuery({businessId:"business",days:"7",view}).view,view);
+  for(const bad of [{days:"31"},{days:["7"]},{storeId:"../secret"},{extra:"x"},{businessId:"../secret"},{view:"all"},{view:["sales"]}])
     assert.throws(()=>parseDashboardQuery({businessId:"business",days:"7",...bad}));
 });
 
