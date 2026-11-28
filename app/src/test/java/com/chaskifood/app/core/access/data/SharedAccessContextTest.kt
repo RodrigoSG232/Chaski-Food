@@ -94,14 +94,37 @@ class SharedAccessContextTest {
         assertEquals(listOf(AccessContextPhase.RESOLVED), phases.distinct())
         assertEquals(8, f.reader.calls) // inicial + una renovacion cada 833 ms hasta 5834 ms, nunca simultaneas
     }
-    @Test fun `fallo de red en renovacion conserva lease hasta caducar y no reintenta`() = runTest {
+    // D-C8 (cambia la decision anterior "sin reintentos"): como maximo 2 reintentos breves y secuenciales dentro de la lease.
+    @Test fun `fallo de red en renovacion reintenta dos veces sin extender la lease y luego caduca`() = runTest {
         val f = Fixture(this); runCurrent(); f.driver.login(); runCurrent()
         f.reader.read = { AccessFactsResult(AccessFacts.Failed, problem = AccessCheckProblem.UNAVAILABLE) }
         advanceTimeBy(834); runCurrent(); assertEquals(2, f.reader.calls)
+        advanceTimeBy(70); runCurrent(); assertEquals(4, f.reader.calls) // reintentos a 866 y 899 ms
         assertTrue(f.context.currentState().resolution is AccessResolution.Resolved)
-        advanceTimeBy(166); runCurrent()
+        advanceTimeBy(96); runCurrent() // 1000 ms: la lease original caduca; los fallos no la extendieron
         assertEquals(AccessCheckProblem.EXPIRED, f.context.states.value.problem); assertTrue(f.context.states.value.resolution is AccessResolution.Error)
-        advanceTimeBy(10_000); runCurrent(); assertEquals(2, f.reader.calls)
+        advanceTimeBy(10_000); runCurrent(); assertEquals(4, f.reader.calls)
+    }
+    @Test fun `un reintento correcto renueva la lease sin pasar por error`() = runTest {
+        val f = Fixture(this); runCurrent(); f.driver.login(); runCurrent()
+        val phases = mutableListOf<AccessContextPhase>()
+        backgroundScope.launch { f.context.states.collect { phases += it.phase } }; runCurrent()
+        var fail = true
+        f.reader.read = { state -> if (fail) { fail = false; AccessFactsResult(AccessFacts.Failed, problem = AccessCheckProblem.UNAVAILABLE) } else checked(state) }
+        advanceTimeBy(870); runCurrent(); assertEquals(3, f.reader.calls)
+        advanceTimeBy(500); runCurrent() // la lease renovada a 866 ms sigue vigente despues de 1000 ms
+        assertTrue(f.context.currentState().resolution is AccessResolution.Resolved)
+        assertEquals(listOf(AccessContextPhase.RESOLVED), phases.distinct())
+    }
+    @Test fun `una revocacion recibida en un reintento se publica de inmediato`() = runTest {
+        val f = Fixture(this); runCurrent(); f.driver.login(); runCurrent()
+        var fail = true
+        f.reader.read = { if (fail) { fail = false; AccessFactsResult(AccessFacts.Failed, problem = AccessCheckProblem.UNAVAILABLE) }
+            else AccessFactsResult(AccessFacts.Unverifiable, problem = AccessCheckProblem.RECONCILIATION_REQUIRED) }
+        advanceTimeBy(870); runCurrent()
+        assertEquals(AccessCheckProblem.RECONCILIATION_REQUIRED, f.context.states.value.problem)
+        assertFalse(f.context.currentState().resolution is AccessResolution.Resolved)
+        advanceTimeBy(5_000); runCurrent(); assertEquals(3, f.reader.calls)
     }
     @Test fun `renovacion sin respuesta caduca a su hora sin extender la lease`() = runTest {
         val f = Fixture(this); runCurrent(); f.driver.login(); runCurrent()
@@ -153,7 +176,8 @@ class SharedAccessContextTest {
         assertTrue(f.context.currentState().resolution is AccessResolution.Resolved)
         advanceTimeBy(500); runCurrent()
         assertEquals(AccessCheckProblem.EXPIRED, f.context.states.value.problem)
-        advanceTimeBy(10_000); runCurrent(); assertEquals(2, f.reader.calls)
+        // D-C8: la revalidacion fallida hace 2 reintentos breves (533 y 566 ms) y nunca extiende la lease original.
+        advanceTimeBy(10_000); runCurrent(); assertEquals(4, f.reader.calls)
     }
     @Test fun `sin lease vigente revalidar no consulta y pide refresco bloqueante`() = runTest {
         val f = Fixture(this); runCurrent(); f.driver.login(); runCurrent()

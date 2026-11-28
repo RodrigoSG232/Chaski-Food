@@ -18,7 +18,9 @@ class SharedAccessContext(private val identity: SharedAccessIdentitySource, priv
     private val scope: CoroutineScope, private val enabled: Boolean, private val validityMillis: Long = 60_000L, private val monotonicMillis: () -> Long = { System.nanoTime() / 1_000_000L }) {
     init { require(validityMillis > 0) }
     private val renewAfterMillis = validityMillis * 5 / 6
-    private companion object { const val READ_TIMEOUT_MILLIS = 12_000L }
+    /** D-C8: brief pause between renewal retries (2 s with the default 60 s lease). */
+    private val retryDelayMillis = validityMillis / 30
+    private companion object { const val READ_TIMEOUT_MILLIS = 12_000L; const val MAX_RENEWAL_RETRIES = 2 }
     private val gate = Any()
     private val evaluate = EvaluateAccessEvent()
     private val mutable = MutableStateFlow(AccessContextState(identity.states.value.origin, AccessResolution.SignedOut,
@@ -61,6 +63,7 @@ class SharedAccessContext(private val identity: SharedAccessIdentitySource, priv
     private fun check(state: AccessIdentityState, request: Long, silent: Boolean): Job = scope.launch {
         if (!silent && !publish(state, request, read(state, READ_TIMEOUT_MILLIS))) return@launch
         var renewNow = silent
+        var retriesLeft = MAX_RENEWAL_RETRIES
         // Un solo trabajo por ticket: logout, cambio de cuenta, segundo plano o refresh cancelan la renovacion.
         // Sin lease vigente (error, conflicto o revocacion publicados) no hay nada que renovar ni que caducar.
         while (true) {
@@ -71,10 +74,16 @@ class SharedAccessContext(private val identity: SharedAccessIdentitySource, priv
             if (leaseLeft <= 0) break
             val renewed = read(state, minOf(leaseLeft, READ_TIMEOUT_MILLIS))
             if (renewed.facts is AccessFacts.Failed) {
-                // Fallo de red: se conserva la lease vigente hasta su caducidad, sin reintentos automaticos.
-                delay((synchronized(gate) { validUntil?.minus(monotonicMillis()) } ?: 0L).coerceAtLeast(0L))
+                // D-C8 (sustituye "sin reintentos"): hasta MAX_RENEWAL_RETRIES reintentos breves y secuenciales mientras la
+                // lease siga vigente. Un fallo nunca extiende la lease; al agotarse, se espera su caducidad y se restringe.
+                val left = synchronized(gate) { validUntil?.minus(monotonicMillis()) } ?: return@launch
+                if (retriesLeft > 0 && left > retryDelayMillis) {
+                    retriesLeft--; delay(retryDelayMillis); renewNow = true; continue
+                }
+                delay(left.coerceAtLeast(0L))
                 break
             }
+            retriesLeft = MAX_RENEWAL_RETRIES
             if (!publish(state, request, renewed)) return@launch
         }
         synchronized(gate) { if (ticket == request) restricted(state, AccessCheckProblem.EXPIRED) }
