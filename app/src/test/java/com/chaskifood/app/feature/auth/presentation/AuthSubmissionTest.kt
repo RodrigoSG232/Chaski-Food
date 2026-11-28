@@ -206,6 +206,8 @@ private class SubmissionAuth : AuthRepository {
     override suspend fun signInWithGoogle(idToken: String): ApiResult<AuthUser> = error("unused")
     override suspend fun sendPhoneVerificationCode(activity: Activity, phoneNumber: String): ApiResult<String> = error("unused")
     override suspend fun sendPasswordResetEmail(email: String): ApiResult<Unit> = error("unused")
+    override suspend fun resendEmailVerification() = error("unused")
+    override suspend fun refreshEmailVerification() = error("unused")
     override suspend fun updateProfile(displayName: String): ApiResult<Unit> = error("unused")
     override suspend fun signOut(): Boolean { signOutCalls++; return signOutProtected }
 }

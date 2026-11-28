@@ -5,6 +5,7 @@ import com.chaskifood.app.core.common.ApiResult
 import com.chaskifood.app.core.datastore.SessionDataStore
 import com.chaskifood.app.feature.auth.domain.AuthRepository
 import com.chaskifood.app.feature.auth.domain.AuthUser
+import com.chaskifood.app.feature.auth.domain.EmailVerificationStatus
 import com.google.firebase.FirebaseException
 import com.google.firebase.FirebaseTooManyRequestsException
 import com.google.firebase.auth.FirebaseAuth
@@ -282,6 +283,37 @@ class FirebaseAuthRepository @Inject constructor(
             throw cancelled
         } catch (e: Exception) {
             ApiResult.Failure(e.localizedMessage ?: "Error al enviar el correo de recuperación.", e)
+        }
+    }
+
+    override suspend fun resendEmailVerification(): ApiResult<EmailVerificationStatus> = verificationAction { user ->
+        // Already verified (e.g. in another device): refresh the token instead of sending a useless link.
+        if (user.isEmailVerified) EmailVerificationStatus.VERIFIED
+        else { user.sendEmailVerification().await(); EmailVerificationStatus.SENT }
+    }
+
+    override suspend fun refreshEmailVerification(): ApiResult<EmailVerificationStatus> = verificationAction { user ->
+        if (user.isEmailVerified) EmailVerificationStatus.VERIFIED else EmailVerificationStatus.UNVERIFIED
+    }
+
+    /** Reloads the current account first; a verified account refreshes its ID token so backend checks see the claim. */
+    private suspend fun verificationAction(action: suspend (FirebaseUser) -> EmailVerificationStatus): ApiResult<EmailVerificationStatus> {
+        val user = firebaseAuth.currentUser ?: return ApiResult.Failure("Inicia sesión para verificar tu correo.")
+        if (user.email.isNullOrBlank()) return ApiResult.Failure("Tu cuenta no tiene un correo para verificar.")
+        return try {
+            user.reload().await()
+            // The account may have changed while reloading: never act on behalf of a previous session.
+            if (firebaseAuth.currentUser?.uid != user.uid) return ApiResult.Failure("La sesión cambió. Vuelve a intentarlo.")
+            if (user.isEmailVerified) user.getIdToken(true).await()
+            ApiResult.Success(action(user))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: FirebaseTooManyRequestsException) {
+            ApiResult.Failure("Ya enviamos varios correos. Espera unos minutos antes de pedir otro.", e)
+        } catch (e: FirebaseAuthInvalidUserException) {
+            ApiResult.Failure("Tu sesión ya no es válida. Vuelve a iniciar sesión.", e)
+        } catch (e: Exception) {
+            ApiResult.Failure("No pudimos comprobar tu correo. Revisa tu conexión y vuelve a intentarlo.", e)
         }
     }
 
