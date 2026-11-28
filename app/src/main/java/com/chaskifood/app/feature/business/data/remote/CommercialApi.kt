@@ -21,10 +21,14 @@ data class CommercialCommand(val action: String, val operationId: String, val ex
 @Serializable data class CommercialResult(val action: String, val revision: Long)
 @Serializable data class CommercialFactsSummary(val uid: String)
 @Serializable data class CommercialError(val error: String)
+/** D-C9: administrative suspension with store cascade, executed atomically by foodApi. */
+@Serializable data class BusinessSuspensionRequest(val operationId: String, val businessId: String, val reason: String)
+@Serializable data class BusinessSuspensionResponse(val outcome: String, val inactivatedStores: Int)
 
 interface CommercialApi {
     @GET("access/facts") suspend fun facts(@Header("Authorization") authorization: String): Response<CommercialFactsSummary>
     @POST("access/operations") suspend fun execute(@Header("Authorization") authorization: String, @Body command: CommercialCommand): Response<CommercialResult>
     @GET("access/revision") suspend fun ownRevision(@Header("Authorization") authorization: String): Response<CommercialRevision>
+    @POST("admin/business-suspensions") suspend fun suspendBusiness(@Header("Authorization") authorization: String, @Body request: BusinessSuspensionRequest): Response<BusinessSuspensionResponse>
     @POST("access/assignment-revision") suspend fun revision(@Header("Authorization") authorization: String, @Body target: CommercialRevisionRequest): Response<CommercialRevision>
 }
