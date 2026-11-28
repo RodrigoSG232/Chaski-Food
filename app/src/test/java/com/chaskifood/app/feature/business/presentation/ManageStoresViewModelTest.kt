@@ -34,6 +34,54 @@ class ManageStoresViewModelTest {
         } finally { model.viewModelScope.cancel(); runCurrent(); Dispatchers.resetMain() }
     }
 
+    // HU34 (D-C10): the ordinary revocation shows the backend's own message; a blocked or uncertain result is not success.
+    @Test fun `retiro ordinario confirma solo con exito y muestra el rechazo del backend`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val stores = TestStores()
+        val model = ManageStoresViewModel(stores, TestBusinesses(), TestAuth())
+        val manager = StoreManager("owner_maria@x.pe", "owner", "maria@x.pe", "María", verified = true)
+        var closed = 0
+        try {
+            runCurrent()
+            model.revokeManager(manager) { closed++ }; runCurrent()
+            assertEquals(listOf("maria@x.pe"), stores.revoked); assertEquals(1, closed)
+            assertFalse(model.actionMessage.value!!.contains("cliente")) // never claims the account becomes a client
+            stores.revokeResult = ApiResult.Failure("El local tiene pedidos que necesitan atención y nadie más puede atenderlos.")
+            model.revokeManager(manager) { closed++ }; runCurrent()
+            assertEquals(1, closed); assertTrue(model.actionMessage.value!!.contains("pedidos que necesitan atención"))
+            model.revokeManager(manager.copy(businessId = "otro")) { closed++ }; runCurrent()
+            assertEquals(2, stores.revoked.size) // a manager of another business is ignored locally
+        } finally { model.viewModelScope.cancel(); runCurrent(); Dispatchers.resetMain() }
+    }
+
+    // HU34 (pjNO4, D-C10): urgent revocation states driven by the repository's domain errors.
+    @Test fun `revocacion urgente valida el motivo, informa pedidos y distingue bloqueo e incertidumbre`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val stores = TestStores()
+        val model = ManageStoresViewModel(stores, TestBusinesses(), TestAuth())
+        val manager = StoreManager("owner_maria@x.pe", "owner", "maria@x.pe", "María", verified = true)
+        var closed = 0
+        try {
+            runCurrent()
+            model.revokeManagerUrgently(manager, "   corto   ") { closed++ }; runCurrent()
+            assertTrue(stores.urgentReasons.isEmpty()); assertEquals(0, closed) // invalid reason never reaches the backend
+            stores.urgentResult = ApiResult.Success(100)
+            model.revokeManagerUrgently(manager, "  Perdió su teléfono y no responde  ") { closed++ }; runCurrent()
+            assertEquals(listOf("Perdió su teléfono y no responde"), stores.urgentReasons) // trimmed like the backend
+            assertEquals(RevocationOutcome.Done("María", urgent = true, ordersNeedingAttention = 100), model.revocation.value)
+            assertEquals("100 o más pedidos", ordersText(100)); assertEquals("1 pedido", ordersText(1)); assertEquals(1, closed)
+
+            stores.revokeResult = ApiResult.Failure("bloqueado", StoreContinuityRequired("bloqueado"))
+            model.revokeManager(manager) { closed++ }; runCurrent()
+            assertEquals(RevocationOutcome.Blocked(manager.id), model.revocation.value); assertEquals(1, closed)
+
+            stores.urgentResult = ApiResult.Failure("No se pudo confirmar el resultado.", RevocationResultUncertain("x"))
+            model.revokeManagerUrgently(manager, "Perdió su teléfono y no responde") { closed++ }; runCurrent()
+            assertEquals(RevocationOutcome.Uncertain(manager.id), model.revocation.value); assertEquals(1, closed) // not a success
+            model.clearRevocation(); assertEquals(null, model.revocation.value)
+        } finally { model.viewModelScope.cancel(); runCurrent(); Dispatchers.resetMain() }
+    }
+
     @Test fun `fallo de guardado conserva dialogo y permite reintentar`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val stores = TestStores().apply { writeFailure = "Sin conexión" }
@@ -161,7 +209,14 @@ private class TestStores : StoreRepository {
     }
     override suspend fun createStore(store: BusinessStore) = write(store)
     override suspend fun updateStore(store: BusinessStore) = write(store)
-    override suspend fun revokeManager(businessId: String, email: String): ApiResult<Unit> = error("unused")
+    val revoked = mutableListOf<String>()
+    var revokeResult: ApiResult<Unit> = ApiResult.Success(Unit)
+    override suspend fun revokeManager(businessId: String, email: String): ApiResult<Unit> { revoked += email; return revokeResult }
+    val urgentReasons = mutableListOf<String>()
+    var urgentResult: ApiResult<Int> = ApiResult.Success(0)
+    override suspend fun revokeManagerUrgently(businessId: String, email: String, reason: String): ApiResult<Int> {
+        urgentReasons += reason; return urgentResult
+    }
     override suspend fun assignManager(manager: StoreManager): ApiResult<StoreManager> = error("unused")
     override fun getStoresForManager(managerEmailOrUid: String): Flow<ApiResult<List<BusinessStore>>> = error("unused")
     override suspend fun updateOperationalStatus(storeId: String, status: OperationalStatus, pauseReason: String?): ApiResult<Unit> = error("unused")

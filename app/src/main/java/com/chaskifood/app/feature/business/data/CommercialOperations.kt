@@ -38,6 +38,7 @@ class CommercialFailure(val code: String, val uncertain: Boolean = false) : Exce
     "PENDING_OPERATION" -> "Hay una operación anterior sin confirmar. Reintenta sus mismos datos antes de iniciar otra."
     "EMAIL_VERIFICATION_REQUIRED" -> "Verifica tu correo para acceder a los locales asignados."
     "FORBIDDEN" -> "No tienes permisos para realizar esta operación."
+    "STORE_ORDERS_NEED_MANAGER" -> "El local tiene pedidos que necesitan atención y nadie más puede atenderlos. Asigna otro responsable verificado o resuelve esos pedidos antes de retirarlo."
     "TOO_MANY_ACTIVE_STORES" -> "El negocio tiene demasiados locales activos para suspenderlos en una sola operación. No se aplicó ningún cambio."
     "BUSINESS_STATE_CHANGED" -> "El estado del negocio cambió. Actualiza la lista antes de continuar."
     "OPERATION_ID_REUSED" -> "La operación anterior tenía otros datos. Actualiza y vuelve a intentarlo."
@@ -72,7 +73,8 @@ class CommercialOperations @Inject constructor(
                 if (revision < 0 || (previous != null && previous < 0)) throw CommercialFailure("INVALID_RESPONSE")
                 CommercialAttempt(session.uid, session.email, mutation, CommercialCommand(mutation.action,
                     UUID.randomUUID().toString(), revision, mutation.businessId, mutation.email, mutation.storeIds,
-                    mutation.fullName, mutation.phone, mutation.business, mutation.previousEmail, previous)).also(attempts::save)
+                    mutation.fullName, mutation.phone, mutation.business, mutation.previousEmail, previous,
+                    mutation.urgent, mutation.reason)).also(attempts::save)
             }
             try {
                 val token = sessions.token(session)

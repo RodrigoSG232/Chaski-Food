@@ -8,6 +8,9 @@ import com.chaskifood.app.feature.business.domain.BusinessRequest
 import com.chaskifood.app.feature.business.domain.BusinessStatus
 import com.chaskifood.app.feature.business.domain.BusinessStore
 import com.chaskifood.app.feature.business.domain.StoreManager
+import com.chaskifood.app.feature.business.domain.StoreContinuityRequired
+import com.chaskifood.app.feature.business.domain.RevocationResultUncertain
+import com.chaskifood.app.feature.business.domain.normalizedRevocationReason
 import com.chaskifood.app.feature.business.domain.StoreRepository
 import com.chaskifood.app.feature.business.domain.StoreStatus
 import com.chaskifood.app.feature.auth.domain.AuthRepository
@@ -54,6 +57,11 @@ class ManageStoresViewModel @Inject constructor(
     init { loadData() }
 
     fun clearActionMessage() { _actionMessage.value = null }
+
+    /** HU34 (Pencil pjNO4): explicit outcome of the last revocation, so the screen shows the approved state. */
+    private val _revocation = MutableStateFlow<RevocationOutcome?>(null)
+    val revocation: StateFlow<RevocationOutcome?> = _revocation.asStateFlow()
+    fun clearRevocation() { _revocation.value = null }
 
     fun loadData() {
         observation?.cancel()
@@ -160,6 +168,65 @@ class ManageStoresViewModel @Inject constructor(
         }
     }
 
+    /**
+     * HU34: ordinary revocation through foodApi (REVOKE). The backend blocks it when the store would keep orders that
+     * need attention without another verified manager (D-C10). An uncertain result is reported neutrally; the live
+     * store_managers listener then shows the authoritative state before any retry.
+     */
+    fun revokeManager(manager: StoreManager, onComplete: () -> Unit) {
+        if (_saving.value) return
+        val state = _uiState.value as? ManageStoresUiState.Success ?: return
+        if (manager.businessId != state.business.id) return
+        _saving.value = true
+        viewModelScope.launch {
+            try {
+                when (val result = storeRepository.revokeManager(manager.businessId, manager.email)) {
+                    is ApiResult.Success -> {
+                        _actionMessage.value = "${manager.displayName} ya no tiene acceso a los locales de tu negocio."
+                        _revocation.value = RevocationOutcome.Done(manager.displayName, urgent = false, ordersNeedingAttention = 0)
+                        onComplete()
+                    }
+                    is ApiResult.Failure -> failed(manager, result)
+                }
+            } finally { _saving.value = false }
+        }
+    }
+
+    /**
+     * D-C10 security revocation: never blocked by waiting orders. The reason follows the backend rule; a retry with the
+     * same data reuses the stored attempt (same operationId), so an uncertain result is never applied twice.
+     */
+    fun revokeManagerUrgently(manager: StoreManager, rawReason: String, onComplete: () -> Unit) {
+        if (_saving.value) return
+        val state = _uiState.value as? ManageStoresUiState.Success ?: return
+        if (manager.businessId != state.business.id) return
+        val reason = normalizedRevocationReason(rawReason) ?: run {
+            _actionMessage.value = "Escribe un motivo de entre 10 y 300 caracteres."; return
+        }
+        _saving.value = true
+        viewModelScope.launch {
+            try {
+                when (val result = storeRepository.revokeManagerUrgently(manager.businessId, manager.email, reason)) {
+                    is ApiResult.Success -> {
+                        _actionMessage.value = "Acceso de ${manager.displayName} revocado. Motivo registrado."
+                        _revocation.value = RevocationOutcome.Done(manager.displayName, urgent = true, ordersNeedingAttention = result.data)
+                        onComplete()
+                    }
+                    is ApiResult.Failure -> failed(manager, result)
+                }
+            } finally { _saving.value = false }
+        }
+    }
+
+    private fun failed(manager: StoreManager, failure: ApiResult.Failure) {
+        _actionMessage.value = failure.message
+        _revocation.value = when (failure.cause) {
+            is StoreContinuityRequired -> RevocationOutcome.Blocked(manager.id)
+            is RevocationResultUncertain -> RevocationOutcome.Uncertain(manager.id)
+            else -> null
+        }
+    }
+
     fun assignManager(
         managerId: String,
         businessId: String,
@@ -217,3 +284,14 @@ class ManageStoresViewModel @Inject constructor(
         }
     }
 }
+
+/** HU34 (pjNO4) states after a revocation attempt. */
+sealed interface RevocationOutcome {
+    /** [ordersNeedingAttention] is 0..100 where 100 means "100 or more" (urgent revocations only). */
+    data class Done(val name: String, val urgent: Boolean, val ordersNeedingAttention: Int) : RevocationOutcome
+    data class Blocked(val managerId: String) : RevocationOutcome
+    /** Transport failure: the list (live listener) shows the authoritative state; a retry reuses the same attempt. */
+    data class Uncertain(val managerId: String) : RevocationOutcome
+}
+
+internal val StoreManager.displayName: String get() = fullName.ifBlank { email }

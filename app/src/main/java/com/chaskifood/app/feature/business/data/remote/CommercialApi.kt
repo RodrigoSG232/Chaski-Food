@@ -10,15 +10,20 @@ data class CommercialBusiness(val businessName: String, val ruc: String, val leg
 @Serializable
 data class CommercialMutation(val action: String, val businessId: String? = null, val email: String? = null,
     val storeIds: List<String>? = null, val fullName: String? = null, val phone: String? = null,
-    val business: CommercialBusiness? = null, val previousEmail: String? = null)
+    val business: CommercialBusiness? = null, val previousEmail: String? = null,
+    /** D-C10: security revocation (REVOKE only) with its audited reason; skips only the continuity rule. */
+    val urgent: Boolean? = null, val reason: String? = null)
 @Serializable
 data class CommercialCommand(val action: String, val operationId: String, val expectedRevision: Long,
     val businessId: String? = null, val email: String? = null, val storeIds: List<String>? = null,
     val fullName: String? = null, val phone: String? = null, val business: CommercialBusiness? = null,
-    val previousEmail: String? = null, val previousRevision: Long? = null)
+    val previousEmail: String? = null, val previousRevision: Long? = null,
+    val urgent: Boolean? = null, val reason: String? = null)
 @Serializable data class CommercialRevisionRequest(val businessId: String, val email: String? = null)
 @Serializable data class CommercialRevision(val revision: Long)
-@Serializable data class CommercialResult(val action: String, val revision: Long)
+/** [ordersNeedingAttention] is only present after an urgent revocation (orders left waiting for the store). */
+@Serializable data class CommercialResult(val action: String, val revision: Long, val urgent: Boolean? = null,
+    val ordersNeedingAttention: Int? = null)
 @Serializable data class CommercialFactsSummary(val uid: String)
 @Serializable data class CommercialError(val error: String)
 /** D-C9: administrative suspension with store cascade, executed atomically by foodApi. */

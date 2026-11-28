@@ -89,6 +89,9 @@ import com.chaskifood.app.feature.auth.presentation.AuthAppBar
 import com.chaskifood.app.feature.auth.presentation.AuthSubmitButton
 import com.chaskifood.app.feature.business.domain.BusinessStore
 import com.chaskifood.app.feature.business.domain.StoreManager
+import com.chaskifood.app.feature.business.domain.normalizedRevocationReason
+import com.chaskifood.app.feature.business.domain.storesLeftUncovered
+import androidx.compose.material3.AssistChip
 import com.chaskifood.app.feature.business.domain.StoreStatus
 import com.chaskifood.app.ui.components.ChaskiStatusPill
 import com.chaskifood.app.ui.theme.ChaskiBackground
@@ -121,6 +124,10 @@ fun ManageStoresScreen(
     var editingStoreId by rememberSaveable { mutableStateOf<String?>(null) }
     var showManagerDialog by rememberSaveable { mutableStateOf(false) }
     var editingManagerId by rememberSaveable { mutableStateOf<String?>(null) }
+    var revokingManagerId by rememberSaveable { mutableStateOf<String?>(null) }
+    // HU34 (pjNO4): "ORDINARY" confirmation or "URGENT" reason form for [revokingManagerId].
+    var revocationMode by rememberSaveable { mutableStateOf("ORDINARY") }
+    val revocation by viewModel.revocation.collectAsState()
     val loaded = uiState as? ManageStoresUiState.Success
     val editingStore = loaded?.stores?.find { it.id == editingStoreId }
     val editingManager = loaded?.managers?.find { it.id == editingManagerId }
@@ -258,6 +265,7 @@ fun ManageStoresScreen(
                                     draftStates.removeState("manager")
                                     showManagerDialog = true
                                 },
+                                onRevokeManager = { manager -> viewModel.clearActionMessage(); revokingManagerId = manager.id },
                             )
                         }
 
@@ -314,6 +322,36 @@ fun ManageStoresScreen(
                     }
                 }
 
+                val revoking = loaded?.managers?.find { it.id == revokingManagerId }
+                if (revoking != null && loaded != null) {
+                    val storeNames = loaded.stores.filter { it.id in revoking.assignedStoreIds }.map { it.name }
+                    val uncovered = storesLeftUncovered(revoking, loaded.managers, revoking.assignedStoreIds)
+                        .mapNotNull { id -> loaded.stores.find { it.id == id }?.name }
+                    val close = { revokingManagerId = null; revocationMode = "ORDINARY" }
+                    when {
+                        revocationMode == "URGENT" -> UrgentRevocationDialog(
+                            manager = revoking, uncoveredNames = uncovered, saving = saving,
+                            onConfirm = { reason -> authorize { viewModel.revokeManagerUrgently(revoking, reason) { close() } } },
+                            onDismiss = { if (!saving) close() },
+                        )
+                        (revocation as? RevocationOutcome.Blocked)?.managerId == revoking.id -> RevocationBlockedDialog(
+                            manager = revoking, uncoveredNames = uncovered,
+                            onAssignOther = { viewModel.clearRevocation(); close(); editingManagerId = null
+                                draftStates.removeState("manager"); showManagerDialog = true },
+                            onUrgent = { viewModel.clearRevocation(); revocationMode = "URGENT" },
+                            onDismiss = { viewModel.clearRevocation(); close() },
+                        )
+                        else -> RevokeManagerDialog(
+                            manager = revoking, storeNames = storeNames, uncoveredNames = uncovered, saving = saving,
+                            onConfirm = { authorize { viewModel.revokeManager(revoking) { close() } } },
+                            onUrgent = { viewModel.clearRevocation(); revocationMode = "URGENT" },
+                            onDismiss = { if (!saving) { viewModel.clearRevocation(); close() } },
+                        )
+                    }
+                }
+                (revocation as? RevocationOutcome.Done)?.let { done -> RevocationDoneDialog(done,
+                    onAssign = { viewModel.clearRevocation(); editingManagerId = null; draftStates.removeState("manager"); showManagerDialog = true },
+                    onDismiss = viewModel::clearRevocation) }
                 if (showManagerDialog && (editingManagerId == null || editingManager != null)) {
                     draftStates.SaveableStateProvider("manager") {
                         ManagerDialog(
@@ -322,6 +360,9 @@ fun ManageStoresScreen(
                             managerToEdit = editingManager,
                             saving = saving,
                             message = actionMessage,
+                            uncoveredIfRemoved = { removed -> editingManager?.let { manager ->
+                                storesLeftUncovered(manager, state.managers, removed).mapNotNull { id -> state.stores.find { it.id == id }?.name }
+                            }.orEmpty() },
                             onDismiss = { if (!saving) { showManagerDialog = false; draftStates.removeState("manager") } },
                             onSave = { managerId, busId, email, name, phone, assignedIds ->
                                 authorize { viewModel.assignManager(
@@ -473,6 +514,7 @@ private fun ManagersTabContent(
     managers: List<StoreManager>,
     stores: List<BusinessStore>,
     onEditManager: (StoreManager) -> Unit,
+    onRevokeManager: (StoreManager) -> Unit = {},
 ) {
     if (managers.isEmpty()) {
         Box(
@@ -519,6 +561,11 @@ private fun ManagersTabContent(
                                     fontSize = 14.sp,
                                     color = ChaskiPrimary,
                                 )
+                                AssistChip(
+                                    onClick = {},
+                                    enabled = false,
+                                    label = { Text(if (manager.verified) "Verificado" else "Invitación pendiente") },
+                                )
                             }
                             IconButton(onClick = { onEditManager(manager) }) {
                                 Icon(
@@ -564,6 +611,9 @@ private fun ManagersTabContent(
                                     modifier = Modifier.padding(start = 8.dp, top = 2.dp),
                                 )
                             }
+                        }
+                        TextButton(onClick = { onRevokeManager(manager) }) {
+                            Text("Retirar", color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
@@ -831,6 +881,7 @@ private fun ManagerDialog(
     message: String?,
     onDismiss: () -> Unit,
     onSave: (managerId: String, businessId: String, email: String, fullName: String, phone: String, assignedStoreIds: List<String>) -> Unit,
+    uncoveredIfRemoved: (List<String>) -> List<String> = { emptyList() },
 ) {
     var email by rememberSaveable(managerToEdit?.id) { mutableStateOf(managerToEdit?.email ?: "") }
     var fullName by rememberSaveable(managerToEdit?.id) { mutableStateOf(managerToEdit?.fullName ?: "") }
@@ -915,6 +966,14 @@ private fun ManagerDialog(
                             )
                         }
                     }
+                    // HU34 (D-C10), advisory: the backend refuses the change if such a store still has orders to attend.
+                    val uncovered = managerToEdit?.let { uncoveredIfRemoved(it.assignedStoreIds - selectedStoreIds.toSet()) }.orEmpty()
+                    if (uncovered.isNotEmpty()) Text(
+                        "${uncovered.joinToString()} se quedará sin responsable verificado y no recibirá pedidos nuevos. " +
+                            "Si tiene pedidos pendientes de atender, no podrás quitarlo hasta asignar a otra persona.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             }
         },
@@ -939,4 +998,129 @@ private fun ManagerDialog(
             }
         },
     )
+}
+
+/**
+ * HU34 (Pencil LIwcw, adjusted per D-C10): consequences shown before an ordinary revocation. The warning about stores
+ * left without a verified manager is advisory; the backend blocks the operation when such a store still has orders that
+ * need attention. It never claims the account becomes a client: it may keep other valid accesses.
+ */
+@Composable
+internal fun RevokeManagerDialog(
+    manager: StoreManager,
+    storeNames: List<String>,
+    uncoveredNames: List<String>,
+    saving: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    onUrgent: () -> Unit = {},
+) {
+    val name = manager.fullName.ifBlank { manager.email }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("¿Retirar a $name?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (storeNames.isEmpty()) "Dejará de tener acceso como responsable de tu negocio."
+                    else "Dejará de tener acceso a ${storeNames.joinToString()}. Su cuenta, sus compras y tus locales no se eliminan.",
+                )
+                if (uncoveredNames.isNotEmpty()) Text(
+                    "${uncoveredNames.joinToString()} se quedará sin responsable verificado y no recibirá pedidos nuevos. " +
+                        "Si tiene pedidos por aceptar, en preparación o listos para recoger, no podrás retirarlo hasta asignar a otra persona.",
+                    color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(onClick = onUrgent, enabled = !saving) { Text("¿Es un problema de seguridad? Revocación urgente") }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, enabled = !saving) { Text("Retirar responsable", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancelar") } },
+    )
+}
+
+/** HU34 pjNO4 / 02: the backend refused the ordinary revocation (D-C10). */
+@Composable
+internal fun RevocationBlockedDialog(manager: StoreManager, uncoveredNames: List<String>, onAssignOther: () -> Unit,
+                                     onUrgent: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("No puedes retirarla todavía") },
+        text = {
+            Text("${uncoveredNames.ifEmpty { listOf("El local") }.joinToString()} tiene pedidos por aceptar, en preparación o " +
+                "listos para recoger, y ${manager.displayName} es la única persona verificada que puede atenderlos.")
+        },
+        confirmButton = { TextButton(onClick = onAssignOther) { Text("Asignar otro responsable") } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onUrgent) { Text("Revocación urgente", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = onDismiss) { Text("Cancelar") }
+            }
+        },
+    )
+}
+
+/** HU34 pjNO4 / 03-04: security revocation with a mandatory, audited reason (same rule as the backend). */
+@Composable
+internal fun UrgentRevocationDialog(manager: StoreManager, uncoveredNames: List<String>, saving: Boolean,
+                                    onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+    var reason by rememberSaveable(manager.id) { mutableStateOf("") }
+    val valid = normalizedRevocationReason(reason) != null
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Revocación urgente") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Retira el acceso de ${manager.displayName} de inmediato aunque haya pedidos pendientes. Úsala solo por seguridad. " +
+                    "No elimina su cuenta, sus compras, tus locales ni los pedidos.")
+                OutlinedTextField(
+                    value = reason, onValueChange = { if (it.length <= 400) reason = it },
+                    label = { Text("Motivo (obligatorio, queda registrado)") },
+                    isError = reason.isNotEmpty() && !valid,
+                    supportingText = { Text(if (reason.isNotEmpty() && !valid) "Escribe entre 10 y 300 caracteres." else "${reason.trim().length}/300") },
+                    enabled = !saving, minLines = 2,
+                )
+                if (uncoveredNames.isNotEmpty()) Text(
+                    "${uncoveredNames.joinToString()} quedará sin responsable verificado: sus pedidos pendientes necesitarán atención " +
+                        "y no entrarán pedidos nuevos hasta que asignes a alguien.",
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(reason) }, enabled = valid && !saving) {
+                Text("Revocar ahora", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancelar") } },
+    )
+}
+
+/** HU34 pjNO4 / 05-06: result of a confirmed revocation; never claims the account became a client. */
+@Composable
+internal fun RevocationDoneDialog(done: RevocationOutcome.Done, onAssign: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (done.urgent) "Acceso revocado" else "Responsable retirado") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (done.urgent) "Acceso de ${done.name} revocado. Motivo registrado." else "${done.name} ya no tiene acceso a los locales de tu negocio.")
+                if (done.ordersNeedingAttention > 0) Text(
+                    "${ordersText(done.ordersNeedingAttention)} necesitan atención y no entrarán pedidos nuevos en los locales sin " +
+                        "responsable hasta que asignes a otra persona.",
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onAssign) { Text("Asignar responsable") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+    )
+}
+
+/** The backend reports at most 100 (meaning "100 or more"). */
+internal fun ordersText(count: Int): String = when {
+    count >= 100 -> "100 o más pedidos"
+    count == 1 -> "1 pedido"
+    else -> "$count pedidos"
 }

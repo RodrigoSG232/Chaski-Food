@@ -10,6 +10,8 @@ import com.chaskifood.app.feature.business.domain.DayOfWeekEnum
 import com.chaskifood.app.feature.business.domain.DayOperatingHours
 import com.chaskifood.app.feature.business.domain.OperationalStatus
 import com.chaskifood.app.feature.business.domain.StoreManager
+import com.chaskifood.app.feature.business.domain.StoreContinuityRequired
+import com.chaskifood.app.feature.business.domain.RevocationResultUncertain
 import com.chaskifood.app.feature.business.domain.StoreRepository
 import com.chaskifood.app.feature.business.domain.StoreStatus
 import com.google.firebase.firestore.DocumentSnapshot
@@ -167,6 +169,7 @@ class FirebaseStoreRepository @Inject constructor(
                         phone = data["phone"] as? String ?: "",
                         assignedStoreIds = assignedIds,
                         createdAt = (data["createdAt"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+                        verified = doc.getString("bindingState") == "VERIFIED" && !doc.getString("boundUid").isNullOrBlank(),
                     )
                 } ?: emptyList()
 
@@ -203,6 +206,18 @@ class FirebaseStoreRepository @Inject constructor(
         }
     }
 
+    override suspend fun revokeManagerUrgently(businessId: String, email: String, reason: String): ApiResult<Int> = try {
+        val trimmed = reason.trim()
+        require(trimmed.length in 10..300) { "Indica un motivo de entre 10 y 300 caracteres." }
+        val actor = access.requireUser()
+        access.requireBusinessOwner(businessId)
+        val result = commercial.execute(CommercialMutation("REVOKE", businessId = businessId,
+            email = email.trim().lowercase(java.util.Locale.ROOT), urgent = true, reason = trimmed), actor.uid, actor)
+        if (result.urgent != true || (result.ordersNeedingAttention ?: -1) !in 0..100) throw CommercialFailure("INVALID_RESPONSE", true)
+        ApiResult.Success(result.ordersNeedingAttention!!)
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (e: Exception) { revocationFailure(e, "No se pudo revocar el acceso.") }
+
     override suspend fun revokeManager(businessId: String, email: String): ApiResult<Unit> = try {
         val actor = access.requireUser()
         access.requireBusinessOwner(businessId)
@@ -210,7 +225,18 @@ class FirebaseStoreRepository @Inject constructor(
             email = email.trim().lowercase(java.util.Locale.ROOT)), actor.uid, actor)
         ApiResult.Success(Unit)
     } catch (cancelled: CancellationException) { throw cancelled }
-    catch (error: Exception) { ApiResult.Failure(error.message ?: "No se pudo retirar la asignación.", error) }
+    catch (error: Exception) { revocationFailure(error, "No se pudo retirar la asignación.") }
+
+    /** Maps the transport-level failure to domain errors the presentation layer can act on. */
+    private fun revocationFailure(error: Exception, fallback: String): ApiResult.Failure {
+        val message = error.message ?: fallback
+        val domain = when {
+            error is CommercialFailure && error.code == "STORE_ORDERS_NEED_MANAGER" -> StoreContinuityRequired(message)
+            error is CommercialFailure && error.uncertain -> RevocationResultUncertain(message)
+            else -> error
+        }
+        return ApiResult.Failure(message, domain)
+    }
 
     override fun getStoresForManager(managerEmailOrUid: String): Flow<ApiResult<List<BusinessStore>>> = callbackFlow {
         if (managerEmailOrUid.isBlank()) {
