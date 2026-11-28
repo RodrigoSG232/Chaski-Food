@@ -444,10 +444,8 @@ service cloud.firestore {
         oldStatus == 'PENDING_REVIEW'
         && nextStatus in ['OBSERVED', 'REJECTED']
       )
-        || (
-          oldStatus == 'APPROVED'
-          && nextStatus == 'SUSPENDED'
-        )
+        // D-C9: APPROVED -> SUSPENDED (with its store cascade) runs only through foodApi
+        // (POST /api/v1/admin/business-suspensions); the direct client path was limited to 8 stores.
         || (
           oldStatus == 'SUSPENDED'
           && nextStatus == 'APPROVED'

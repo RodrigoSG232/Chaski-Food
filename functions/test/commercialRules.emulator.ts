@@ -102,14 +102,18 @@ test("HU10 propietario administra catalogo y HU11 responsable configura oferta",
   assert.equal(await write(manager, `store_product_configs/${store}_${product}`, config, ["updatedAt"]), 200);
   assert.equal(await write(other, `store_product_configs/${store}_${product}`, { ...config, updatedBy: other.uid }, ["updatedAt"]), 403);
 });
-test("HU07 suspension y reactivacion administrativa auditadas siguen permitidas", async () => {
+test("HU07 D-C9: suspension directa del cliente denegada (solo foodApi); reactivacion auditada permitida", async () => {
   for (const [from, to] of [["APPROVED", "SUSPENDED"], ["SUSPENDED", "APPROVED"]]) {
     const id = `${prefix}-audit-${to}`;
     const business = { ownerUid: owner.uid, businessName: "Ficticio", ruc: "12345678901", status: to, suspensionReason: to === "SUSPENDED" ? "Prueba" : null, reviewedBy: admin.email, lastAuditId: id };
     const audit = { adminUid: admin.uid, adminEmail: admin.email, targetBusinessId: owner.uid, previousStatus: from, newStatus: to };
     const writes = [{ update: { name: root + `business_requests/${owner.uid}`, fields: fields(business) }, updateTransforms: ["reviewedAt", "updatedAt"].map(fieldPath => ({ fieldPath, setToServerValue: "REQUEST_TIME" })) }, { update: { name: root + `audit_logs/${id}`, fields: fields(audit) }, updateTransforms: [{ fieldPath: "timestamp", setToServerValue: "REQUEST_TIME" }] }];
     const r = await fetch(`http://127.0.0.1:8089/v1/projects/${project}/databases/(default)/documents:commit`, { method: "POST", headers: { Authorization: `Bearer ${admin.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ writes }) });
-    assert.equal(r.status, 200, JSON.stringify(await r.json()));
+    if (to === "SUSPENDED") {
+      assert.equal(r.status, 403, "client suspension must go through foodApi");
+      // foodApi (Admin SDK) applies the suspension; the restrictions on a suspended business still hold.
+      await db.doc(`business_requests/${owner.uid}`).update({ status: "SUSPENDED", suspensionReason: "Prueba" });
+    } else assert.equal(r.status, 200, JSON.stringify(await r.json()));
     if (to === "SUSPENDED") {
       assert.equal(await read(owner, `business_requests/${owner.uid}`), 200);
       assert.equal(await write(owner, `stores/${store}`, { businessId: owner.uid, status: "ACTIVE", operationalStatus: "CLOSED", imageUrl: "" }), 403);

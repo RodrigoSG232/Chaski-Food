@@ -12,6 +12,7 @@ import { PickupIncidentService } from "./orders/pickupIncidentService";
 import { CollectionReconciliationService } from "./orders/collectionReconciliationService";
 import { parseReconciliationCommand } from "./orders/collectionReconciliationPolicy";
 import { requireFoodAdmin } from "./orders/adminAccess";
+import { BusinessSuspensionService, parseSuspensionCommand } from "./admin/businessSuspensionService";
 import { parsePickupUnlockRequest, parsePickupVerificationRequest } from "./orders/pickupSecurityPolicy";
 import { RiderActivation } from "./integration/riderActivation";
 import { BuyerOrdersReader } from "./orders/buyerOrdersReader";
@@ -121,6 +122,23 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
             .json({ error: error.status === 403 ? "ACCESS_DENIED" : "AUTHORIZATION_UNAVAILABLE" });
           else if (error instanceof URIError) response.status(404).json({ error: "ORDER_NOT_FOUND" });
           else response.status(503).json({ error: "PICKUP_SECURITY_UNAVAILABLE" });
+        }
+        return;
+      }
+      // D-C9 (HU07): administrative suspension with store cascade, atomic and idempotent (operationId).
+      if (/^\/api\/v1\/admin\/business-suspensions\/?$/.test(request.path)) {
+        if (request.method !== "POST") { response.status(405).set("Allow", "POST").json({ error: "METHOD_NOT_ALLOWED" }); return; }
+        try {
+          if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+          const app = dependencies.app(runtime), auth = getAuth(app);
+          const actor = await verifyCommercialIdentity(auth, request.get("authorization"));
+          requireFoodAdmin(actor); // authorization before parsing
+          response.status(200).json(await new BusinessSuspensionService(getFirestore(app)).suspend(actor, parseSuspensionCommand(request.body)));
+        } catch (error) {
+          if (error instanceof AuthenticationRequired) response.status(401).json({ error: "AUTHENTICATION_REQUIRED" });
+          else if (error instanceof OrderHttpError) response.status(error.status).json({ error: error.code });
+          else if (error instanceof CommercialAccessError) response.status(error.status).json({ error: error.code });
+          else response.status(503).json({ error: "SUSPENSION_UNAVAILABLE" });
         }
         return;
       }
