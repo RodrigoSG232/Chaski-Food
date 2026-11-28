@@ -71,7 +71,6 @@ import com.chaskifood.app.feature.profile.presentation.LocationPickerScreen
 import com.chaskifood.app.feature.profile.presentation.PaymentMethodsScreen
 import com.chaskifood.app.feature.profile.presentation.ReferFriendScreen
 import com.chaskifood.app.feature.restaurants.presentation.RestaurantsScreen
-import com.chaskifood.app.feature.search.presentation.FilterScreen
 import com.chaskifood.app.feature.search.presentation.ProductDetailScreen
 import com.chaskifood.app.feature.search.presentation.StoreOfferScreen
 import com.chaskifood.app.feature.splash.presentation.SplashScreen
@@ -597,13 +596,6 @@ fun ChaskiNavHost(
                     },
                 )
             }
-            protectedComposable(access, navController, ChaskiDestinations.FILTER) {
-                FilterScreen(
-                    onBack = { navController.popBackStack() },
-                    onTabSelected = onTabSelected,
-                    onShowResults = { navController.popBackStack() },
-                )
-            }
             protectedComposable(access, navController, ChaskiDestinations.MENU_TOPPING) {
                 MenuToppingScreen(
                     onBack = { navController.popBackStack() },
@@ -815,7 +807,7 @@ fun ChaskiNavHost(
 
 // These destinations currently display local sample data, without a purchase/order backend.
 private val demoDestinations = setOf(
-    ChaskiDestinations.FILTER, ChaskiDestinations.MENU_TOPPING,
+    ChaskiDestinations.MENU_TOPPING,
     ChaskiDestinations.YOUR_ORDER, ChaskiDestinations.PAYMENT,
     ChaskiDestinations.ORDER_PLACED, ChaskiDestinations.ORDER_RATING,
 )

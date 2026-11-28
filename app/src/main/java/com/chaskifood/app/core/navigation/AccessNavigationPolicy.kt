@@ -11,7 +11,7 @@ object AccessNavigationPolicy {
     private val purchaseRoutes = setOf(ChaskiDestinations.RESTAURANTS, ChaskiDestinations.RESTAURANT_DETAIL,
         ChaskiDestinations.PRODUCT_DETAIL, ChaskiDestinations.CART, ChaskiDestinations.CHECKOUT,
         
-        ChaskiDestinations.FILTER, ChaskiDestinations.MENU_TOPPING, ChaskiDestinations.YOUR_ORDER,
+        ChaskiDestinations.MENU_TOPPING, ChaskiDestinations.YOUR_ORDER,
         ChaskiDestinations.PAYMENT, ChaskiDestinations.ADD_CARD,
         ChaskiDestinations.ORDER_PLACED, ChaskiDestinations.ORDER_RATING)
     private val personalPurchaseRoutes = setOf(ChaskiDestinations.MY_ORDERS, ChaskiDestinations.ORDER_DETAIL,

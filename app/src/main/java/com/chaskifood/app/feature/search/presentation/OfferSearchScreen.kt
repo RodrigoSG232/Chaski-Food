@@ -19,6 +19,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +60,8 @@ fun OfferSearchScreen(
     viewModel: OfferSearchViewModel = hiltViewModel(),
 ) {
     val state by collectChaskiState(viewModel.uiState)
+    // HU13: the filter dialog stays open across rotation; its draft is saved inside the dialog.
+    var showFilters by rememberSaveable { mutableStateOf(false) }
     OfferSearchContent(
         state = state,
         onQueryChange = viewModel::updateQuery,
@@ -65,6 +71,17 @@ fun OfferSearchScreen(
         onSelectAddress = onSelectAddress,
         onRetry = viewModel::retry,
         modifier = modifier,
+        onOpenFilters = { showFilters = true },
+        onResetFilters = viewModel::resetFilters,
+    )
+    val content = state as? OfferSearchUiState.Content
+    if (showFilters && content != null) OfferFilterDialog(
+        categories = content.categories,
+        appliedCategoryId = content.selectedCategoryId,
+        applied = content.filters,
+        previewCount = viewModel::previewCount,
+        onApply = { category, filters -> viewModel.applyFilters(category, filters); showFilters = false },
+        onDismiss = { showFilters = false },
     )
 }
 
@@ -78,6 +95,8 @@ fun OfferSearchContent(
     onSelectAddress: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenFilters: () -> Unit = {},
+    onResetFilters: () -> Unit = {},
 ) {
     when (state) {
         OfferSearchUiState.Loading -> SearchMessage("Buscando oferta disponible…", modifier)
@@ -122,11 +141,20 @@ fun OfferSearchContent(
                     )
                 }
             }
-            if (state.categories.isNotEmpty()) item(key = "categories") {
+            val activeFilters = state.filters.activeCount + if (state.selectedCategoryId != null) 1 else 0
+            item(key = "categories") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = ChaskiDimens.ScreenPadding),
                     horizontalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingSm),
                 ) {
+                    item(key = "filters") {
+                        FilterChip(
+                            selected = activeFilters > 0,
+                            onClick = onOpenFilters,
+                            label = { Text(if (activeFilters > 0) "Filtros · $activeFilters" else "Filtros") },
+                            leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null) },
+                        )
+                    }
                     item(key = "all") {
                         FilterChip(
                             selected = state.selectedCategoryId == null,
@@ -146,8 +174,11 @@ fun OfferSearchContent(
             if (state.results.stores.isEmpty() && state.results.products.isEmpty()) {
                 item(key = "empty") {
                     SearchMessage(
-                        "No encontramos opciones disponibles con estos criterios.",
+                        if (activeFilters > 0) "Ningún producto coincide con estos filtros. Prueba con otro rango de precio u otra categoría."
+                        else "No encontramos opciones disponibles con estos criterios.",
                         Modifier.fillMaxWidth(),
+                        action = if (activeFilters > 0) "QUITAR FILTROS" else null,
+                        onAction = onResetFilters,
                     )
                 }
             } else {
@@ -162,7 +193,10 @@ fun OfferSearchContent(
                     }
                 }
                 if (state.results.products.isNotEmpty()) {
-                    item(key = "products-title") { SearchSectionTitle("Productos") }
+                    item(key = "products-title") {
+                        SearchSectionTitle(if (state.filters.sort == com.chaskifood.app.feature.search.domain.OfferSort.DEFAULT) "Productos"
+                            else "Productos · ${state.filters.sort.label.lowercase()}")
+                    }
                     items(state.results.products, key = { "${it.storeId}-${it.id}" }) { product ->
                         ProductResultCard(
                             product,

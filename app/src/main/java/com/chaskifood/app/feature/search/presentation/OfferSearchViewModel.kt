@@ -2,6 +2,8 @@
 
 package com.chaskifood.app.feature.search.presentation
 
+import com.chaskifood.app.feature.search.domain.OfferFilters
+import com.chaskifood.app.feature.search.domain.filteredBy
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.chaskifood.app.feature.discover.domain.AvailableStoresRepository
@@ -34,6 +36,8 @@ sealed interface OfferSearchUiState {
         val selectedCategoryId: String?,
         val categories: List<OfferCategory>,
         val results: OfferSearchResults,
+        /** HU13: filters currently APPLIED to [results] (the sheet edits a separate draft). */
+        val filters: OfferFilters = OfferFilters(),
     ) : OfferSearchUiState
     data class Error(val message: String) : OfferSearchUiState
 }
@@ -49,6 +53,7 @@ class OfferSearchViewModel @Inject constructor(
 
     private var query = ""
     private var selectedCategoryId: String? = null
+    private var filters = OfferFilters()
     private var offers: List<StoreOffer> = emptyList()
     private var hasOffersSnapshot = false
     private var observation: Job? = null
@@ -68,6 +73,25 @@ class OfferSearchViewModel @Inject constructor(
     }
 
     fun retry() = load()
+
+    /** HU13: applies the draft edited in the filter sheet; an invalid range is never applied. */
+    fun applyFilters(categoryId: String?, draft: OfferFilters) {
+        if (!draft.isRangeValid) return
+        selectedCategoryId = categoryId
+        filters = draft
+        publishContent()
+    }
+
+    fun resetFilters() {
+        selectedCategoryId = null
+        filters = OfferFilters()
+        publishContent()
+    }
+
+    /** Number of products the draft would show, computed with the same domain rules (shown in "Ver N resultados"). */
+    fun previewCount(categoryId: String?, draft: OfferFilters): Int =
+        if (!hasOffersSnapshot || !draft.isRangeValid) 0
+        else searchStoreOffers(offers, query, categoryId).filteredBy(draft).products.size
 
     private fun load() {
         observation?.cancel()
@@ -133,7 +157,8 @@ class OfferSearchViewModel @Inject constructor(
             query = query,
             selectedCategoryId = selectedCategoryId,
             categories = categories,
-            results = searchStoreOffers(offers, query, selectedCategoryId),
+            results = searchStoreOffers(offers, query, selectedCategoryId).filteredBy(filters),
+            filters = filters,
         )
     }
 }

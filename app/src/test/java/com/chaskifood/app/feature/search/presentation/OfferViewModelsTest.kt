@@ -61,6 +61,38 @@ class OfferViewModelsTest {
     }
 
     @Test
+    fun `filtros aplicados sobreviven a cambios de texto y de oferta y el borrador invalido nunca se aplica`() = runTest {
+        val first = store("store-1", "Miraflores")
+        val second = store("store-2", "Centro")
+        val available = FakeAvailableStores(ready(first, second))
+        val offers = FakeStoreOffers().apply {
+            state("store-1").value = StoreOfferState.Ready(offer(first, "Ceviche", "category-1"))
+            state("store-2").value = StoreOfferState.Ready(offer(second, "Suspiro", "category-2"))
+        }
+        val model = OfferSearchViewModel(available, offers).also { viewModels.put("search", it) }
+        runCurrent()
+        val cheap = com.chaskifood.app.feature.search.domain.OfferFilters(maxPriceCents = 1000)
+        assertEquals(0, model.previewCount(null, cheap)) // both products cost S/ 15.00
+        model.applyFilters("category-1", com.chaskifood.app.feature.search.domain.OfferFilters(minPriceCents = 2000, maxPriceCents = 1000))
+        runCurrent()
+        assertEquals(2, (model.uiState.value as OfferSearchUiState.Content).results.products.size) // invalid draft ignored
+
+        val sorted = com.chaskifood.app.feature.search.domain.OfferFilters(sort = com.chaskifood.app.feature.search.domain.OfferSort.PRICE_DESC)
+        model.applyFilters("category-1", sorted); model.updateQuery("cev"); runCurrent()
+        var content = model.uiState.value as OfferSearchUiState.Content
+        assertEquals(sorted, content.filters); assertEquals(listOf("Ceviche"), content.results.products.map { it.name })
+
+        offers.state("store-1").value = StoreOfferState.Ready(offer(first, "Ceviche mixto", "category-9")) // category disappears
+        runCurrent()
+        content = model.uiState.value as OfferSearchUiState.Content
+        assertEquals(null, content.selectedCategoryId); assertEquals(sorted, content.filters)
+
+        model.resetFilters(); runCurrent()
+        content = model.uiState.value as OfferSearchUiState.Content
+        assertEquals(com.chaskifood.app.feature.search.domain.OfferFilters(), content.filters)
+    }
+
+    @Test
     fun `busqueda reacciona si el local deja de estar disponible`() = runTest {
         val store = store("store-1", "Miraflores")
         val available = FakeAvailableStores(ready(store))
