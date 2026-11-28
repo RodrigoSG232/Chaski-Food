@@ -73,7 +73,8 @@ async function event(f:Awaited<ReturnType<typeof fixture>>){
     status:"PENDING",attemptCount:0,nextAttemptAt:Timestamp.fromMillis(now),createdAt:Timestamp.fromMillis(now)});
   return {id:eventId,ref:db.doc(`order_events/${eventId}`),order:db.doc(`food_orders/${id}`),now};
 }
-async function revoke(f:Awaited<ReturnType<typeof fixture>>){await access.execute(f.owner,{action:"REVOKE",operationId:`revoke-${++n}`,
+// D-C10: these scenarios test the security revocation (immediate loss of notifications), so it is urgent.
+async function revoke(f:Awaited<ReturnType<typeof fixture>>){await access.execute(f.owner,{action:"REVOKE",urgent:true,reason:"Revocacion de seguridad (prueba)",operationId:`revoke-${++n}`,
   businessId:f.owner.uid,email:f.manager.email,expectedRevision:f.revision});}
 
 test("NEW_ORDER sends minimal hints only to verified scoped manager devices; replay never resends accepted progress",async()=>{

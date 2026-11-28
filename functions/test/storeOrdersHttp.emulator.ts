@@ -414,7 +414,8 @@ test("suspended business/local and paused or closed operation do not revoke a ma
 test("revocation denies the next HTTP request including a previously valid cursor",async()=>{
   const f=await fixture();for(const d of ["d","e"])await seedOrder(f.store,f.owner.uid,d.repeat(64));
   const first=await page(f.manager,f.store,"?pageSize=1");assert.equal(first.status,200);
-  await access.execute(f.owner,{action:"REVOKE",operationId:`revoke-${++n}`,businessId:f.owner.uid,email:f.manager.email,expectedRevision:f.revision});
+  // D-C10: security revocation (urgent): access is lost immediately even with orders waiting for the store.
+  await access.execute(f.owner,{action:"REVOKE",urgent:true,reason:"Revocacion de seguridad (prueba)",operationId:`revoke-${++n}`,businessId:f.owner.uid,email:f.manager.email,expectedRevision:f.revision});
   for(const suffix of ["",`?cursor=${first.body.nextCursor}`]){const r=await page(f.manager,f.store,suffix);assert.equal(r.status,403);assert.equal(r.body.orders,undefined);}
 });
 test("pending email assignment is not authentication or an automatically verified binding",async()=>{
@@ -472,7 +473,7 @@ test("concurrent revocation yields a coherent earlier snapshot or denial; subseq
   const f=await fixture();await seedOrder(f.store,f.owner.uid,"a1".repeat(32));
   const reader=new StoreOrdersReader(db,auth);
   const [read]=await Promise.allSettled([reader.page(f.manager,f.store,{}),access.execute(f.owner,
-    {action:"REVOKE",operationId:`parallel-${++n}`,businessId:f.owner.uid,email:f.manager.email,expectedRevision:f.revision})]);
+    {action:"REVOKE",urgent:true,reason:"Revocacion de seguridad (prueba)",operationId:`parallel-${++n}`,businessId:f.owner.uid,email:f.manager.email,expectedRevision:f.revision})]);
   if(read.status==="fulfilled"){assert.equal(read.value.storeId,f.store);assert.equal(JSON.stringify(read.value).includes("PRIVATE"),false);}
   assert.equal((await page(f.manager,f.store)).status,403);
 });

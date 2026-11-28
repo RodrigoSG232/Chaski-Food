@@ -215,11 +215,22 @@ test("no receiving manager rejects; concurrent last revocation serializes with t
   const empty=await fixture({noManager:true});const rejected=await empty.service.confirm(empty.intent);
   assert.equal(rejected.body.reason,"NO_RESPONSIBLE");await absentRecords(empty);
   const f=await fixture(),manager=f.manager as Account;
-  const results=await Promise.all([f.service.confirm(f.intent),access.execute(f.owner,{action:"REVOKE",businessId:f.owner.uid,email:manager.email,
-    expectedRevision:2,operationId:`op-${++n}`})]);
+  const results=await Promise.all([f.service.confirm(f.intent),access.execute(f.owner,{action:"REVOKE",urgent:true,reason:"Revocacion de seguridad (prueba)",businessId:f.owner.uid,email:manager.email,
+    expectedRevision:2,operationId:`op-${++n}`})]); // D-C10: security revocation, never blocked by pending orders
   assert.ok([201,409].includes(results[0].status));
   const later=await f.service.confirm({...f.intent,intentId:randomUUID()});assert.equal(later.body.reason,"NO_RESPONSIBLE");
   if(results[0].status===409)await absentRecords(f);
+});
+// D-C10: an ORDINARY revocation racing a new order is serialized: either the order exists and the revocation is refused
+// (the store keeps its only manager), or the revocation wins and the order is rejected with NO_RESPONSIBLE.
+test("ordinary last revocation racing a new order never leaves a waiting order without a manager",async()=>{
+  const f=await fixture(),manager=f.manager as Account;
+  const [created,revoked]=await Promise.allSettled([f.service.confirm(f.intent),access.execute(f.owner,{action:"REVOKE",
+    businessId:f.owner.uid,email:manager.email,expectedRevision:2,operationId:`op-${++n}`})]);
+  assert.equal(created.status,"fulfilled");
+  const order=(created as PromiseFulfilledResult<{status:number;body:Record<string,any>}>).value;
+  if(revoked.status==="fulfilled"){assert.notEqual(order.status,201,"order created while its only manager was revoked");}
+  else {assert.equal((revoked.reason as {code?:string}).code,"STORE_ORDERS_NEED_MANAGER");assert.equal(order.status,201);}
 });
 test("snapshot survives edits/deletions of source data and phone; cross UID and direct Firestore are denied",async()=>{
   const f=await fixture();const phone=`+519${String(++n).padStart(8,"0")}`;await auth.updateUser(f.buyer.uid,{phoneNumber:phone});

@@ -16,6 +16,11 @@ const uidKey = (uid: string) => `uid_${uid}`;
 const rowHash = (rows: Assignment[]) => digest([...rows].sort((a, b) => a.id.localeCompare(b.id)));
 
 /** Auth se consulta fuera de la transaccion; no se afirma atomicidad Auth/Firestore. */
+/** D-C10: order states that still need an action from the store (accept/reject, mark ready, verify the pickup code). */
+export const STORE_ATTENTION_STATUSES = ["PENDING_CONFIRMATION", "PREPARING", "READY_FOR_PICKUP"];
+/** Upper bound of orders read to report after an urgent revocation (shown as "100 o más"). */
+const MAX_REPORTED_ORDERS = 100;
+
 export class CommercialAccessService {
   constructor(private readonly db: Firestore, private readonly auth: Auth) {}
 
@@ -135,6 +140,7 @@ export class CommercialAccessService {
       const previousRow = previous?.rows.find(r => r.id === `${command.businessId}_${previous.subject.email}`);
       if (previous && (!previousRow || previousRow.bindingState === "REVOKED")) throw new CommercialAccessError("ASSIGNMENT_NOT_FOUND", 404);
       let rows = [...ctx.rows];
+      let ordersNeedingAttention: number | undefined;
       let mutation: (() => void) | undefined;
       let bindingUid = ctx.mail?.boundUid ?? null;
       switch (command.action) {
@@ -160,6 +166,10 @@ export class CommercialAccessService {
             const store = (await tx.get(this.db.doc(`stores/${id}`))).data();
             if (!store || store.businessId !== command.businessId) throw new CommercialAccessError("STORE_NOT_OWNED", 403);
           }
+          // D-C10: editing the assigned stores follows the same continuity rule as a full revocation.
+          if (existing && existing.bindingState !== "REVOKED")
+            if (await this.ordersWaitingWithoutManager(tx, existing, existing.assignedStoreIds.filter(store => !command.storeIds!.includes(store))) > 0)
+              throw new CommercialAccessError("STORE_ORDERS_NEED_MANAGER", 409);
           // Reemplazar una vinculacion vieja exige primero revocacion autorizada, no transferencia.
           const bindingState = target.uid && target.emailVerified ? "VERIFIED" : "PENDING";
           const row: Assignment = { id, businessId: command.businessId!, email: target.email,
@@ -177,6 +187,10 @@ export class CommercialAccessService {
           const id = `${command.businessId}_${target.email}`;
           const row = rows.find(r => r.id === id);
           if (!row) throw new CommercialAccessError("ASSIGNMENT_NOT_FOUND", 404);
+          // D-C10: an ordinary revocation keeps continuity; an urgent (security) one never waits for orders, but reports them.
+          const waiting = await this.ordersWaitingWithoutManager(tx, row, row.assignedStoreIds);
+          if (waiting > 0 && !command.urgent) throw new CommercialAccessError("STORE_ORDERS_NEED_MANAGER", 409);
+          ordersNeedingAttention = waiting;
           rows = rows.map(r => r.id === id ? { ...r, assignedStoreIds: [], bindingState: "REVOKED", boundUid: null } : r);
           mutation = () => tx.update(this.db.doc(`store_managers/${id}`), {
             assignedStoreIds: [], bindingState: "REVOKED", boundUid: null, updatedAt: FieldValue.serverTimestamp(),
@@ -217,11 +231,13 @@ export class CommercialAccessService {
       mutation?.();
       ctx.mail = { ...ctx.mail, boundUid: bindingUid };
       this.writeIndex(tx, ctx, rows, revision);
-      const result = { action: command.action, revision };
+      const result = { action: command.action, revision,
+        ...(command.urgent ? { urgent: true, ordersNeedingAttention: ordersNeedingAttention ?? 0 } : {}) };
       tx.create(auditRef, {
-        adminUid: actor.uid, adminEmail: actor.email, action: command.action === "APPROVE" ? "APROBAR_NEGOCIO" : `ACCESS_${command.action}`,
+        adminUid: actor.uid, adminEmail: actor.email,
+        action: command.action === "APPROVE" ? "APROBAR_NEGOCIO" : command.urgent ? "ACCESS_REVOKE_URGENT" : `ACCESS_${command.action}`,
         targetBusinessId: command.businessId ?? target.uid ?? "", targetBusinessName: ctx.business?.businessName ?? "",
-        targetRuc: ctx.business?.ruc ?? "", details: "Coordinacion comercial", timestamp: FieldValue.serverTimestamp(),
+        targetRuc: ctx.business?.ruc ?? "", details: command.urgent ? command.reason : "Coordinacion comercial", timestamp: FieldValue.serverTimestamp(),
         previousStatus: ctx.business?.status ?? null, newStatus: command.action === "APPROVE" ? "APPROVED" : ctx.business?.status ?? null,
         requestHash, result,
       });
@@ -281,6 +297,29 @@ export class CommercialAccessService {
     if (ctx.rows.some(row => !["VERIFIED","REVOKED"].includes(row.bindingState)))
       throw new CommercialAccessError("RECONCILIATION_REQUIRED",503);
     return confirmedAssignments(ctx.rows, actor.uid);
+  }
+
+  /**
+   * D-C10: orders (PENDING_CONFIRMATION, PREPARING, READY_FOR_PICKUP; IN_DELIVERY is handled by Chaski Rider) of the
+   * stores this manager loses that no OTHER VERIFIED manager covers. Only a VERIFIED (bound) manager can operate orders,
+   * so a PENDING invitation counts 0. Ordinary REVOKE/ASSIGN reject when > 0 (409 STORE_ORDERS_NEED_MANAGER); an urgent
+   * REVOKE proceeds and reports the number. Runs inside the operation's transaction (concurrency is serialized).
+   */
+  private async ordersWaitingWithoutManager(tx: Transaction, row: Assignment, lostStoreIds: string[]): Promise<number> {
+    if (row.bindingState !== "VERIFIED" || !lostStoreIds.length) return 0;
+    let waiting = 0;
+    const managers = (await tx.get(this.db.collection("store_managers").where("businessId", "==", row.businessId))).docs
+      .map(doc => assignmentFrom(doc.id, doc.data()));
+    for (const storeId of lostStoreIds) {
+      const covered = managers.some(other => other.id !== row.id && other.bindingState === "VERIFIED" && !!other.boundUid &&
+        other.assignedStoreIds.includes(storeId));
+      if (covered) continue;
+      const pending = await tx.get(this.db.collection("food_orders").where("storeId", "==", storeId)
+        .where("businessId", "==", row.businessId).where("status", "in", STORE_ATTENTION_STATUSES)
+        .orderBy("createdAt", "desc").limit(MAX_REPORTED_ORDERS));
+      waiting += pending.size;
+    }
+    return Math.min(waiting, MAX_REPORTED_ORDERS);
   }
 
   async hasReceivingManager(tx: Transaction, businessId: string, storeId: string): Promise<boolean> {
