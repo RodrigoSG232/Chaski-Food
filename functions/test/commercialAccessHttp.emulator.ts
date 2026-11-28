@@ -149,8 +149,15 @@ test("registro y reenvio permitidos mantienen contrato HU05", async () => {
   const first = await op(target, "REGISTER", revision, { business }); assert.equal(first.status, 200); revision = first.body.revision;
   const ref = db.doc(`business_requests/${target.uid}`); assert.equal((await ref.get()).get("ownerUid"), target.uid);
   await ref.update({ status: "OBSERVED" });
-  assert.equal((await op(target, "RESUBMIT", revision, { business: { ...business, businessName: "Corregido" } })).status, 200);
+  await ref.update({ observations: "Corrige el nombre comercial" });
+  const resubmitted = await op(target, "RESUBMIT", revision, { business: { ...business, businessName: "Corregido" } });
+  assert.equal(resubmitted.status, 200);
   assert.equal((await ref.get()).get("status"), "PENDING_REVIEW");
+  // HU05/HU06 (C4): the correction clears the previous observations and the admin can then approve it.
+  assert.equal((await ref.get()).get("observations"), null);
+  assert.equal((await ref.get()).get("businessName"), "Corregido");
+  assert.equal((await op(admin, "APPROVE", resubmitted.body.revision, { businessId: target.uid })).status, 200);
+  assert.equal((await ref.get()).get("status"), "APPROVED");
 });
 test("legacy requiere actualizacion autorizada y reparacion derivada no borra fuentes", async () => {
   const o = await owner(); const target = await account(); const ref = db.doc(`store_managers/${o.uid}_${target.email}`);
