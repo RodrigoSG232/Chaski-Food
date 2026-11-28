@@ -156,6 +156,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons)
     implementation("com.github.PhilJay.MPAndroidChart:MPChartCompose:v4.0.1")
+    implementation(libs.vico.compose.m3)
 
     // Lifecycle
     implementation(libs.androidx.lifecycle.runtime.ktx)
