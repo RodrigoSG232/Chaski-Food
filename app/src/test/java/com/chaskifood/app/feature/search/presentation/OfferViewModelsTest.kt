@@ -93,6 +93,21 @@ class OfferViewModelsTest {
     }
 
     @Test
+    fun `categoria abierta desde Inicio se aplica y conserva precio y orden elegidos`() = runTest {
+        val first = store("store-1", "Miraflores")
+        val offers = FakeStoreOffers().apply { state("store-1").value = StoreOfferState.Ready(offer(first, "Ceviche", "category-1")) }
+        val model = OfferSearchViewModel(FakeAvailableStores(ready(first)), offers).also { viewModels.put("search", it) }
+        runCurrent()
+        val chosen = com.chaskifood.app.feature.search.domain.OfferFilters(maxPriceCents = 5000,
+            sort = com.chaskifood.app.feature.search.domain.OfferSort.PRICE_ASC)
+        model.applyFilters(null, chosen); model.openCategory("category-1"); runCurrent()
+        val content = model.uiState.value as OfferSearchUiState.Content
+        assertEquals("category-1", content.selectedCategoryId); assertEquals(chosen, content.filters)
+        assertEquals(listOf("Ceviche"), content.results.products.map { it.name })
+        assertEquals(emptyList<Any>(), content.featured) // no product was highlighted by its store
+    }
+
+    @Test
     fun `busqueda reacciona si el local deja de estar disponible`() = runTest {
         val store = store("store-1", "Miraflores")
         val available = FakeAvailableStores(ready(store))

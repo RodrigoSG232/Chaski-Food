@@ -4,6 +4,9 @@ package com.chaskifood.app.feature.search.presentation
 
 import com.chaskifood.app.feature.search.domain.OfferFilters
 import com.chaskifood.app.feature.search.domain.filteredBy
+import com.chaskifood.app.feature.search.domain.StoreOfferProduct
+import com.chaskifood.app.feature.search.domain.featuredCount
+import com.chaskifood.app.feature.search.domain.featuredOffers
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.chaskifood.app.feature.discover.domain.AvailableStoresRepository
@@ -38,6 +41,9 @@ sealed interface OfferSearchUiState {
         val results: OfferSearchResults,
         /** HU13: filters currently APPLIED to [results] (the sheet edits a separate draft). */
         val filters: OfferFilters = OfferFilters(),
+        /** HU12 (Inicio D): featured offers of the same loaded data, and their total for "Ver todos". */
+        val featured: List<StoreOfferProduct> = emptyList(),
+        val featuredTotal: Int = 0,
     ) : OfferSearchUiState
     data class Error(val message: String) : OfferSearchUiState
 }
@@ -81,6 +87,9 @@ class OfferSearchViewModel @Inject constructor(
         filters = draft
         publishContent()
     }
+
+    /** HU12: a category chosen in Inicio is really applied; price range and sort chosen by the buyer are kept. */
+    fun openCategory(categoryId: String) = applyFilters(categoryId, filters)
 
     fun resetFilters() {
         selectedCategoryId = null
@@ -159,6 +168,8 @@ class OfferSearchViewModel @Inject constructor(
             categories = categories,
             results = searchStoreOffers(offers, query, selectedCategoryId).filteredBy(filters),
             filters = filters,
+            featured = featuredOffers(offers),
+            featuredTotal = featuredCount(offers),
         )
     }
 }

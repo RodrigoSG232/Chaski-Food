@@ -50,6 +50,8 @@ import com.chaskifood.app.R
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.chaskifood.app.feature.discover.presentation.AvailableStoresContent
 import com.chaskifood.app.feature.discover.presentation.AvailableStoresViewModel
+import com.chaskifood.app.feature.search.domain.browsableCategories
+import com.chaskifood.app.feature.search.presentation.OfferSearchUiState
 import com.chaskifood.app.feature.cart.presentation.CartAccessButton
 import com.chaskifood.app.ui.components.collectChaskiState
 import com.chaskifood.app.ui.components.HomeIcons
@@ -64,8 +66,6 @@ import com.chaskifood.app.ui.theme.ChaskiTextDisabled
 import com.chaskifood.app.ui.theme.ChaskiTextPrimary
 import com.chaskifood.app.ui.theme.ChaskiPrimary
 
-private val HomeOfferBg = Color(0xFF212121)
-private val HomeOfferFg = Color(0xFFFBFBFB)
 @Composable
 fun HomeScreen(
     modifier: Modifier = Modifier,
@@ -79,6 +79,12 @@ fun HomeScreen(
     onOpenCart: () -> Unit = {},
     cartUnits: Long? = null,
     availableStoresViewModel: AvailableStoresViewModel = hiltViewModel(),
+    /** HU12 D: the shared search state (same loaded offer as Buscar); null in previews/tests without discovery. */
+    discovery: OfferSearchUiState? = null,
+    onOpenSearch: () -> Unit = {},
+    onOpenCategory: (String) -> Unit = {},
+    onOpenFeatured: () -> Unit = {},
+    onProductClick: (String, String) -> Unit = { _, _ -> },
 ) {
     val availableStoresState by collectChaskiState(availableStoresViewModel.uiState)
     LazyColumn(
@@ -103,12 +109,22 @@ fun HomeScreen(
             }
         }
 
-        item(key = "offer") {
-            OfferCard(
-                modifier = Modifier
-                    .padding(horizontal = ChaskiDimens.ScreenPadding)
-                    .padding(top = ChaskiDimens.SpacingLg),
-            )
+        item(key = "search-entry") {
+            SearchEntryCard(onOpenSearch, Modifier.padding(horizontal = ChaskiDimens.ScreenPadding).padding(top = ChaskiDimens.SpacingLg))
+        }
+        // HU12 D: sections only appear with valid content from the loaded offer; loading/error/coverage states stay in
+        // the existing AvailableStoresContent below, so nothing is invented while the offer is not available.
+        val content = discovery as? OfferSearchUiState.Content
+        val categories = content?.let { browsableCategories(it.categories) }.orEmpty()
+        if (categories.isNotEmpty()) {
+            item(key = "categories-title") { HomeSectionTitle("Explora por categoría") }
+            item(key = "categories") { CategoryRow(categories) { onOpenCategory(it.id) } }
+        }
+        if (!content?.featured.isNullOrEmpty()) {
+            item(key = "featured-title") {
+                HomeSectionTitle("Destacados cerca de ti", if (content!!.featuredTotal > content.featured.size) "Ver todos (${content.featuredTotal})" else "Ver todos", onOpenFeatured)
+            }
+            item(key = "featured") { FeaturedRow(content!!.featured) { onProductClick(it.storeId, it.id) } }
         }
 
         item(key = "available-stores") {
@@ -186,49 +202,5 @@ private fun HomeAppBar(
         Spacer(Modifier.width(16.dp))
 
         CartAccessButton(totalUnits = cartUnits, onClick = onCartClick, showLabel = true)
-    }
-}
-
-@Composable
-private fun OfferCard(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(192.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(HomeOfferBg)
-            .padding(start = 8.dp, top = 24.dp, end = 16.dp, bottom = 16.dp),
-    ) {
-        Text(
-            text = "40% OFF",
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            color = HomeOfferFg,
-        )
-        Spacer(Modifier.height(ChaskiDimens.SpacingMd))
-        Text(
-            text = "Por pedir más de 4 veces el último mes",
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.28.sp,
-            color = Color.White,
-            lineHeight = 21.sp,
-            modifier = Modifier.width(202.dp),
-        )
-        Spacer(Modifier.weight(1f))
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(HomeOfferFg)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-        ) {
-            Text(
-                text = "Reclamar",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = HomeOfferBg,
-            )
-        }
-        Spacer(Modifier.height(ChaskiDimens.SpacingXl))
     }
 }

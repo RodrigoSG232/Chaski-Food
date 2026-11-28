@@ -26,6 +26,9 @@ import com.chaskifood.app.feature.orders.presentation.OrdersScreen
 import com.chaskifood.app.feature.profile.presentation.AccountScreen
 import com.chaskifood.app.feature.search.presentation.OfferSearchScreen
 import com.chaskifood.app.ui.components.ChaskiBottomNav
+import com.chaskifood.app.feature.search.domain.PROMOTIONS_CATEGORY_ID
+import com.chaskifood.app.feature.search.presentation.OfferSearchViewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.chaskifood.app.ui.theme.ChaskiSurface
 
 @Composable
@@ -68,6 +71,10 @@ fun MainScreen(
     onSignOut: () -> Unit = {},
 ) {
     val navController = rememberNavController()
+    // HU12 D: Inicio and Buscar share ONE OfferSearchViewModel scoped to this screen, so the offer is loaded once and a
+    // category chosen in Inicio is really applied in Buscar. It is only created when a client tab asks for it.
+    val mainOwner = checkNotNull(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner.current)
+    val openTab: (ChaskiTab) -> Unit = { navController.selectMainTab(it) }
     val access = LocalNavigationAccess.current
     val observed = access?.states?.collectAsStateWithLifecycle()?.value
     val resolved = access?.current()?.takeIf { it.origin == observed?.origin }?.resolution as? AccessResolution.Resolved
@@ -102,7 +109,15 @@ fun MainScreen(
             composable(ChaskiTab.HOME.route) {
                 if (commercial) CommercialHomeScreen(onOpenManageStores, onOpenManageCatalog, onOpenSelectedHours, onOpenSelectedOffers,
                     onOrders = onOpenStoreOrders,onDashboard=onOpenDashboard)
-                else if (access == null || access.allows(ChaskiDestinations.CART)) HomeScreen(
+                else if (access == null || access.allows(ChaskiDestinations.CART)) {
+                    val offerSearch: OfferSearchViewModel = hiltViewModel(mainOwner)
+                    val offerSearchState by offerSearch.uiState.collectAsStateWithLifecycle()
+                    HomeScreen(
+                    discovery = offerSearchState,
+                    onOpenSearch = { openTab(ChaskiTab.SEARCH) },
+                    onOpenCategory = { id -> offerSearch.openCategory(id); openTab(ChaskiTab.SEARCH) },
+                    onOpenFeatured = { offerSearch.openCategory(PROMOTIONS_CATEGORY_ID); openTab(ChaskiTab.SEARCH) },
+                    onProductClick = onProductClick,
                     deliveryAddress = deliveryAddress,
                     deliveryAddressUnavailable = deliveryAddressUnavailable,
                     deliveryNotice = deliveryNotice,
@@ -112,10 +127,11 @@ fun MainScreen(
                     onOpenLocations = onOpenLocations,
                     onOpenCart = onOpenCart,
                     cartUnits = cartUnits,
-                ) else EmptyState("Utiliza Cuenta para acceder a tus funciones autorizadas.")
+                ) } else EmptyState("Utiliza Cuenta para acceder a tus funciones autorizadas.")
             }
             composable(ChaskiTab.SEARCH.route) {
                 if (access == null || access.allows(ChaskiDestinations.CART)) OfferSearchScreen(
+                    viewModel = hiltViewModel(mainOwner),
                     onStoreClick = onRestaurantClick,
                     onProductClick = onProductClick,
                     onSelectAddress = onOpenLocations,
