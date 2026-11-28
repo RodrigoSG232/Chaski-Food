@@ -1,6 +1,7 @@
 import { Timestamp } from "firebase-admin/firestore";
 import { validCoordinates } from "../delivery/routeReader";
 import { OrderHttpError } from "./orderRequest";
+import { buyerPaymentSummary } from "./buyerOrdersPolicy";
 
 /** HU23: whitelist for the authenticated buyer, never the private Rider snapshot. */
 export function projectBuyerTracking(orderId: string, data: Record<string, any>, now = Date.now()) {
@@ -42,5 +43,17 @@ export function projectBuyerTracking(orderId: string, data: Record<string, any>,
   }
   return { contractVersion: 1, orderId, status: data.status as string, stage, assigned,
     riderName: assigned ? integration.rider.displayName as string : null, deliveryOutcome: outcome as string | null,
-    position, estimatedArrivalAtEpochMillis, serverTimeEpochMillis: now };
+    position, estimatedArrivalAtEpochMillis, serverTimeEpochMillis: now,
+    // HU23 (D-A2, additive): fixed points frozen in the order itself, never the buyer's current address book.
+    storeLocation: snapshotPoint(data.pickupSnapshot), destinationLocation: snapshotPoint(data.dropoffSnapshot),
+    // HU23 (additive): same payment view as the detail, so the tracking screen needs no second request.
+    payment: buyerPaymentSummary(data) };
+}
+
+/** A missing or invalid snapshot point is omitted (null): the map draws only what the order really stores. */
+function snapshotPoint(snapshot: unknown): { latitude: number; longitude: number } | null {
+  const location = (snapshot as { location?: { latitude?: unknown; longitude?: unknown } } | undefined)?.location;
+  if (!location || typeof location.latitude !== "number" || typeof location.longitude !== "number") return null;
+  const point = { latitude: location.latitude, longitude: location.longitude };
+  return validCoordinates(point) ? point : null;
 }

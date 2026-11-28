@@ -13,9 +13,9 @@ object AccessNavigationPolicy {
         ChaskiDestinations.SEARCH_CATEGORIES, ChaskiDestinations.FOODS_PER_CATEGORY,
         ChaskiDestinations.FILTER, ChaskiDestinations.MENU_TOPPING, ChaskiDestinations.YOUR_ORDER,
         ChaskiDestinations.PAYMENT, ChaskiDestinations.ADD_CARD,
-        ChaskiDestinations.ORDER_PLACED, ChaskiDestinations.ORDER_TRACKING, ChaskiDestinations.ORDER_PROGRESS,
-        ChaskiDestinations.ORDER_DELIVERED, ChaskiDestinations.ORDER_RATING)
-    private val personalPurchaseRoutes = setOf(ChaskiDestinations.MY_ORDERS, ChaskiDestinations.ORDER_DETAIL)
+        ChaskiDestinations.ORDER_PLACED, ChaskiDestinations.ORDER_RATING)
+    private val personalPurchaseRoutes = setOf(ChaskiDestinations.MY_ORDERS, ChaskiDestinations.ORDER_DETAIL,
+        ChaskiDestinations.ORDER_TRACKING)
     private val adminRoutes = setOf(ChaskiDestinations.ADMIN_BUSINESS_REVIEW,
         ChaskiDestinations.ADMIN_BUSINESS_SUPERVISION, ChaskiDestinations.ADMIN_AUDIT_LOG,
         ChaskiDestinations.ADMIN_PICKUP_INCIDENTS, ChaskiDestinations.ADMIN_COLLECTION_REVIEWS)

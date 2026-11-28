@@ -114,7 +114,7 @@ export function projectBuyerOrderDetail(id: string, data: Record<string, any>, u
       paymentMethod: core.paymentMethod,paymentStatus:data.paymentStatus,
       // E4 (additive): who registered the payment and whether a collection is under review; never amounts or actors.
       // E5.4a: a reconciled full collection is still "registered on delivery" for the buyer.
-      paymentSource: ["RIDER", "RECONCILED"].includes(data.paymentCollection?.source) ? "RIDER" : null,
+      paymentSource: buyerPaymentSource(data),
       paymentReview: buyerPaymentReview(data), paymentExcess: buyerPaymentExcess(data), statusHistory, estimatedPreparationMinutes, estimatedReadyAtEpochMillis,
       ...extension, ...(summary.status === "REJECTED" ? buyerRejection(data) : {}) };
   } catch (error) {
@@ -154,6 +154,22 @@ export function parseBuyerOrdersQuery(query: Record<string, unknown>, uid: strin
 /** Order IDs are SHA-256 hex (HU16); anything else is reported as not found, never as a distinct validation error. */
 export function buyerOrderId(value: string): string | null {
   return validId(value) && /^[0-9a-f]{64}$/.test(value) ? value : null;
+}
+
+/** E4: who registered the payment as seen by the buyer (a reconciled full collection is still "RIDER"). */
+function buyerPaymentSource(data: Record<string, any>): "RIDER" | null {
+  return ["RIDER", "RECONCILED"].includes(data.paymentCollection?.source) ? "RIDER" : null;
+}
+
+/**
+ * HU23 (additive): the same buyer payment view as the order detail, for the tracking screen. Authoritative stored
+ * values only (never recomputed); an unexpected payment shape yields null so the client shows a neutral summary.
+ */
+export function buyerPaymentSummary(data: Record<string, any>) {
+  if (data.paymentMethod !== "CASH_ON_DELIVERY" || !["PENDING", "PAID"].includes(data.paymentStatus) ||
+      !Number.isSafeInteger(data.totalMinor) || data.totalMinor < 1 || data.currency !== "PEN") return null;
+  return { method: data.paymentMethod as string, status: data.paymentStatus as string, totalMinor: data.totalMinor as number,
+    currency: data.currency as string, source: buyerPaymentSource(data), review: buyerPaymentReview(data), excess: buyerPaymentExcess(data) };
 }
 
 /** E5.4a: OPEN while under review; INCOMPLETE once resolved as not fully collected (no partial amounts shown). */

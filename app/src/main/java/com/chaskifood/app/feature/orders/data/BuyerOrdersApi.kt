@@ -44,7 +44,12 @@ internal interface BuyerOrdersApi {
     val contractVersion: Int, val orderId: String, val status: String, val stage: String, val assigned: Boolean,
     val riderName: String?, val deliveryOutcome: String?, val position: BuyerTrackingPositionResponse?,
     val estimatedArrivalAtEpochMillis: Long?, val serverTimeEpochMillis: Long,
+    val storeLocation: BuyerMapPointResponse? = null, val destinationLocation: BuyerMapPointResponse? = null,
+    val payment: BuyerTrackingPaymentResponse? = null,
 )
+@Serializable internal data class BuyerTrackingPaymentResponse(val method: String, val status: String, val totalMinor: Long,
+    val currency: String, val source: String? = null, val review: String? = null, val excess: BuyerPaymentExcessResponse? = null)
+@Serializable internal data class BuyerMapPointResponse(val latitude: Double, val longitude: Double)
 @Serializable internal data class BuyerTrackingPositionResponse(
     val latitude: Double, val longitude: Double, val accuracyMeters: Double,
     val recordedAtEpochMillis: Long, val receivedAtEpochMillis: Long,

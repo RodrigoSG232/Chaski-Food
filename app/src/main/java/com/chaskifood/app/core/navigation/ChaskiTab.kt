@@ -34,9 +34,8 @@ object ChaskiDestinations {
     const val PAYMENT = "payment"
     const val ADD_CARD = "add_card"
     const val ORDER_PLACED = "order_placed"
-    const val ORDER_TRACKING = "order_tracking"
-    const val ORDER_PROGRESS = "order_progress"
-    const val ORDER_DELIVERED = "order_delivered"
+    /** HU23 (D-A1): real delivery tracking of one own order; the full 64-char ID travels in the route. */
+    const val ORDER_TRACKING = "order_tracking/{orderId}"
     const val ORDER_RATING = "order_rating"
     const val PROFILE_PAYMENTS = "profile_payments"
     const val REFER_FRIEND = "refer_friend"

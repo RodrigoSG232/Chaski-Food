@@ -43,37 +43,20 @@ import com.chaskifood.app.ui.theme.*
 
 /** Detalle histórico de una compra propia (HU17). Se actualiza al abrir, al volver a la app y al deslizar hacia abajo. */
 @Composable
-fun BuyerOrderDetailScreen(onBack: () -> Unit, notificationRefresh: String? = null,
-    viewModel: BuyerOrderDetailViewModel = hiltViewModel(),
-    trackingModel: BuyerTrackingViewModel = hiltViewModel()) {
+fun BuyerOrderDetailScreen(onBack: () -> Unit, notificationRefresh: String? = null, onTrack: (String) -> Unit = {},
+    viewModel: BuyerOrderDetailViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val trackingState by trackingModel.state.collectAsStateWithLifecycle()
-    LaunchedEffect(notificationRefresh) {
-        if (notificationRefresh != null) { viewModel.refreshFromNotification(); trackingModel.refresh() }
-    }
-    var refreshedTrackingStatus by remember { mutableStateOf<String?>(null) }
-    LifecycleResumeEffect(viewModel, trackingModel) {
-        viewModel.refresh(); trackingModel.resume()
-        onPauseOrDispose { trackingModel.pause() }
-    }
-    LaunchedEffect(trackingState.tracking?.status, state.detail?.summary?.status, state.loading) {
-        val status = trackingState.tracking?.status
-        if (status != null && status != refreshedTrackingStatus && state.detail != null &&
-            status != state.detail?.summary?.status && !state.loading && state.message == null) {
-            refreshedTrackingStatus = status
-            viewModel.refresh()
-        }
-    }
-    BuyerOrderDetailContent(state, onBack, onRefresh = { viewModel.refresh(); trackingModel.refresh() }, onCancel = viewModel::cancel,
-        trackingState = trackingState,
-        onTrackingRefresh = trackingModel::refresh)
+    LaunchedEffect(notificationRefresh) { if (notificationRefresh != null) viewModel.refreshFromNotification() }
+    // D-A7: no continuous tracking here; the detail refreshes when shown again (e.g. back from the tracking screen).
+    LifecycleResumeEffect(viewModel) { viewModel.refresh(); onPauseOrDispose { } }
+    BuyerOrderDetailContent(state, onBack, onRefresh = viewModel::refresh, onCancel = viewModel::cancel, onTrack = onTrack)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () -> Unit, onRefresh: () -> Unit,
     onCancel: () -> Unit = {},
-    trackingState: BuyerTrackingUiState? = null, onTrackingRefresh: () -> Unit = {}) {
+    onTrack: (String) -> Unit = {}) {
     val detail = state.detail
     var confirmCancellation by remember { mutableStateOf(false) }
     if (confirmCancellation) AlertDialog(onDismissRequest = { confirmCancellation = false },
@@ -92,7 +75,7 @@ internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () 
                 state.notFound -> OrdersMessage(Icons.Filled.SearchOff, "No encontramos este pedido",
                     "Puede que no exista o que no pertenezca a esta cuenta.", "Volver a mis pedidos", ChaskiButtonVariant.Outlined, onBack)
                 detail != null -> DetailBody(detail, state.message, state.notice, state.cancelling, onRefresh,
-                    { confirmCancellation = true }, trackingState, onTrackingRefresh)
+                    { confirmCancellation = true }, onTrack)
                 state.message != null -> OrdersMessage(Icons.Filled.WifiOff, "No pudimos cargar el pedido", state.message,
                     "Reintentar", ChaskiButtonVariant.Primary, onRefresh)
                 else -> OrdersLoading("Cargando el pedido…")
@@ -104,7 +87,7 @@ internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () 
 @Composable
 private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: String?, cancelling: Boolean,
     onRetry: () -> Unit, onCancel: () -> Unit,
-    trackingState: BuyerTrackingUiState?, onTrackingRefresh: () -> Unit) {
+    onTrack: (String) -> Unit) {
     val summary = detail.summary
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(ChaskiDimens.SpacingLg),
         verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd)) {
@@ -130,7 +113,9 @@ private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: Strin
                 }
             }
         }
-        if (trackingState != null) item("tracking") { BuyerTrackingCard(trackingState, onTrackingRefresh) }
+        // D-A1/D-A7: summary only; live tracking (map, ETA, rider) lives in its own screen with the real orderId.
+        if (summary.status in setOf("PENDING_CONFIRMATION", "PREPARING", "READY_FOR_PICKUP", "IN_DELIVERY"))
+            item("track") { ChaskiButton("Seguir pedido", onClick = { onTrack(summary.orderId) }) }
         if (notice != null) item("notice") { DetailCard { Text(notice, color = ChaskiTextPrimary) } }
         if (summary.status == "PENDING_CONFIRMATION")
             item("cancel-action") {

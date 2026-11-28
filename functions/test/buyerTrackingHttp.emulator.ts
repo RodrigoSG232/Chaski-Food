@@ -89,11 +89,15 @@ test("acceptance, pickup, GPS/ETA, temporary loss and valid delivery through rea
   assert.deepEqual((await read(id)).body.position, current.body.position);
   assert.equal((await event(hu23Event(id, "ARRIVED_AT_CUSTOMER", 3))).status, 200);
   assert.deepEqual((await read(id)).body.position, current.body.position);
+  assert.deepEqual(current.body.storeLocation, { latitude: -12.1, longitude: -77.1 });
+  assert.deepEqual(current.body.destinationLocation, { latitude: -12.11, longitude: -77.11 });
+  assert.deepEqual(current.body.payment, { method: "CASH_ON_DELIVERY", status: "PENDING", totalMinor: 1300, currency: "PEN", source: null, review: null, excess: null });
   const delivered = hu23Event(id, "COMPLETED_SUCCESSFULLY", 4);
   assert.equal((await event(delivered)).status, 200); assert.equal((await event(delivered)).status, 200);
   assert.equal((await db.doc("order_events/" + buyerNoticeEventId(id,"ORDER_DELIVERED",4)).get()).get("buyerUid"),uid);
   const done = await read(id);
   assert.equal(done.body.status, "COMPLETED"); assert.equal(done.body.deliveryOutcome, "SUCCESS");
+  assert.equal(done.body.payment.status, "PAID"); assert.equal(done.body.payment.source, "RIDER");
   assert.equal(done.body.position, null); assert.equal(done.body.estimatedArrivalAtEpochMillis, null);
   assert.equal((await gps(id, hu23Sample(2))).status, 409);
   assert.equal((await db.doc("food_orders/" + id).collection("status_history").get()).size, 5);

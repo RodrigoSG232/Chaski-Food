@@ -31,7 +31,9 @@ internal class HttpBuyerOrdersRepository @Inject constructor(private val api: Bu
                     BuyerTrackingResult.Loaded(BuyerTracking(body.orderId, body.status, body.stage, body.assigned,
                         body.riderName, body.deliveryOutcome, body.position?.let {
                             BuyerTrackingPosition(it.latitude, it.longitude, it.accuracyMeters, it.recordedAtEpochMillis, it.receivedAtEpochMillis)
-                        }, body.estimatedArrivalAtEpochMillis, body.serverTimeEpochMillis))
+                        }, body.estimatedArrivalAtEpochMillis, body.serverTimeEpochMillis,
+                        body.storeLocation?.let { BuyerMapPoint(it.latitude, it.longitude) },
+                        body.destinationLocation?.let { BuyerMapPoint(it.latitude, it.longitude) }, body.payment?.toDomain()))
                 }
                 404 -> BuyerTrackingResult.NotFound
                 401, 403 -> BuyerTrackingResult.AuthenticationRequired
@@ -144,4 +146,15 @@ private fun rejectionOf(rawReason: String?, rawExplanation: String?): BuyerOrder
         reason == StoreOrderRejectionReason.OTHER && it.length in 3..300 && runCatching { orderText(it) }.isSuccess
     }
     return BuyerOrderRejection(reason, explanation)
+}
+
+/** Tolerant on purpose: an unknown method, status or currency yields null (neutral summary), never a wrong payment text. */
+private fun BuyerTrackingPaymentResponse.toDomain(): BuyerTrackingPayment? {
+    val method = OrderPaymentMethod.entries.firstOrNull { it.name == method } ?: return null
+    val status = OrderPaymentStatus.entries.firstOrNull { it.name == status } ?: return null
+    if (currency != "PEN" || totalMinor <= 0) return null
+    return BuyerTrackingPayment(method, status, totalMinor, source?.let { s -> BuyerPaymentSource.entries.firstOrNull { it.name == s } },
+        inReview = review == "OPEN", incomplete = review == "INCOMPLETE",
+        excess = excess?.let { e -> BuyerExcessStatus.entries.firstOrNull { it.name == e.status }
+            ?.takeIf { e.amountMinor > 0 }?.let { BuyerPaymentExcess(e.amountMinor, it) } })
 }

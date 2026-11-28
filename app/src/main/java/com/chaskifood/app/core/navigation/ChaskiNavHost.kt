@@ -62,11 +62,9 @@ import com.chaskifood.app.feature.main.presentation.MainScreen
 import com.chaskifood.app.feature.profile.presentation.ProfileSettingsScreen
 import com.chaskifood.app.feature.menu.presentation.MenuToppingScreen
 import com.chaskifood.app.feature.onboarding.presentation.OnboardingScreen
-import com.chaskifood.app.feature.orders.presentation.OrderDeliveredScreen
 import com.chaskifood.app.feature.orders.presentation.OrderPlacedScreen
+import com.chaskifood.app.feature.orders.presentation.BuyerTrackingScreen
 import com.chaskifood.app.feature.orders.presentation.OrderRatingScreen
-import com.chaskifood.app.feature.orders.presentation.OrderTrackProgressScreen
-import com.chaskifood.app.feature.orders.presentation.OrderTrackingScreen
 import com.chaskifood.app.feature.profile.presentation.AddLocationScreen
 import com.chaskifood.app.feature.profile.presentation.LinkSocialAccountsScreen
 import com.chaskifood.app.feature.profile.presentation.LocationPickerScreen
@@ -697,7 +695,8 @@ fun ChaskiNavHost(
             protectedComposable(access, navController, ChaskiDestinations.ORDER_DETAIL,
                 arguments = listOf(navArgument("orderId") { type = NavType.StringType })) {
                 val notificationRefresh by it.savedStateHandle.getStateFlow<String?>("notificationRefresh",null).collectAsStateWithLifecycle()
-                BuyerOrderDetailScreen(onBack = { navController.popBackStack() },notificationRefresh=notificationRefresh)
+                BuyerOrderDetailScreen(onBack = { navController.popBackStack() },notificationRefresh=notificationRefresh,
+                    onTrack = { orderId -> navController.navigateToOrderTracking(orderId) })
             }
             protectedComposable(access, navController, ChaskiDestinations.CHECKOUT) {
                 RealCheckoutScreen(
@@ -733,36 +732,21 @@ fun ChaskiNavHost(
             protectedComposable(access, navController, ChaskiDestinations.ORDER_PLACED) {
                 OrderPlacedScreen(
                     onTabSelected = onTabSelected,
-                    onTrackOrder = {
-                        navController.navigate(ChaskiDestinations.ORDER_TRACKING) {
-                            popUpTo(ChaskiDestinations.ORDER_PLACED) { inclusive = true }
-                        }
-                    },
+                    // Demo flow without an orderId: real tracking is opened from the order (HU23); go to "Pedidos".
+                    onTrackOrder = { navController.openMainTab(FlowTab.Orders) },
                     onAddMoreOrders = { navController.popBackStack(ChaskiDestinations.MAIN, inclusive = false) },
                 )
             }
-            protectedComposable(access, navController, ChaskiDestinations.ORDER_TRACKING) {
-                OrderTrackingScreen(
-                    onBack = { navController.popBackStack() },
-                    onOpenProgress = {
-                        navController.navigate(ChaskiDestinations.ORDER_PROGRESS)
-                    },
-                )
-            }
-            protectedComposable(access, navController, ChaskiDestinations.ORDER_PROGRESS) {
-                OrderTrackProgressScreen(
-                    onNext = {
-                        navController.navigate(ChaskiDestinations.ORDER_RATING)
-                    },
-                )
-            }
-            protectedComposable(access, navController, ChaskiDestinations.ORDER_DELIVERED) {
-                OrderDeliveredScreen(
-                    onNext = {
-                        navController.navigate(ChaskiDestinations.ORDER_RATING)
-                    },
-                    onBack = { navController.popBackStack() },
-                )
+            // HU23: the only screen that polls tracking. "Ver detalle" returns to the detail when it is the previous screen.
+            protectedComposable(access, navController, ChaskiDestinations.ORDER_TRACKING,
+                arguments = listOf(navArgument("orderId") { type = NavType.StringType })) { entry ->
+                val orderId = entry.arguments?.getString("orderId").orEmpty()
+                BuyerTrackingScreen(onBack = { navController.popBackStack() }, orderId = orderId, onOpenDetail = { id ->
+                    val previous = navController.previousBackStackEntry
+                    if (previous?.destination?.route == ChaskiDestinations.ORDER_DETAIL && previous.arguments?.getString("orderId") == id)
+                        navController.popBackStack()
+                    else navController.navigateToOrderDetail(id)
+                })
             }
             protectedComposable(access, navController, ChaskiDestinations.ORDER_RATING) {
                 OrderRatingScreen(
@@ -882,8 +866,7 @@ private val demoDestinations = setOf(
     ChaskiDestinations.FOODS_PER_CATEGORY,
     ChaskiDestinations.FILTER, ChaskiDestinations.MENU_TOPPING,
     ChaskiDestinations.YOUR_ORDER, ChaskiDestinations.PAYMENT,
-    ChaskiDestinations.ORDER_PLACED, ChaskiDestinations.ORDER_TRACKING, ChaskiDestinations.ORDER_PROGRESS,
-    ChaskiDestinations.ORDER_DELIVERED, ChaskiDestinations.ORDER_RATING,
+    ChaskiDestinations.ORDER_PLACED, ChaskiDestinations.ORDER_RATING,
 )
 
 /** Mantiene las opciones de cliente intactas y la navegación comercial también en destinos personales. */
@@ -909,6 +892,10 @@ private fun androidx.navigation.NavHostController.openPurchasedOrder(orderId: St
 }
 
 /** Abre el detalle con el ID completo; un ID con formato inválido lo resuelve el ViewModel como «no encontrado». */
+private fun androidx.navigation.NavHostController.navigateToOrderTracking(orderId: String) {
+    navigate(ChaskiDestinations.ORDER_TRACKING.replace("{orderId}", Uri.encode(orderId))) { launchSingleTop = true }
+}
+
 private fun androidx.navigation.NavHostController.navigateToOrderDetail(orderId: String) {
     navigate(ChaskiDestinations.ORDER_DETAIL.replace("{orderId}", Uri.encode(orderId))) { launchSingleTop = true }
 }
