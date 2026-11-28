@@ -143,6 +143,9 @@ for(const [name,mutate] of [
   ["business suspended",async(f:any)=>db.doc(`business_requests/${f.owner.uid}`).update({status:"SUSPENDED"})],
   ["store inactive",async(f:any)=>db.doc(`stores/${f.store}`).update({status:"INACTIVE"})],
   ["store closed",async(f:any)=>db.doc(`stores/${f.store}`).update({operationalStatus:"CLOSED"})],
+  // HU09/HU10 (C4): a temporary pause and a deactivated product also reject the purchase on the server.
+  ["store paused",async(f:any)=>db.doc(`stores/${f.store}`).update({operationalStatus:"PAUSED"})],
+  ["product deactivated",async(f:any)=>db.doc(`products/${f.product}`).update({isActive:false})],
   ["outside hours",async(f:any)=>db.doc(`stores/${f.store}`).update({operatingHours:["MONDAY","TUESDAY","WEDNESDAY","THURSDAY","FRIDAY","SATURDAY","SUNDAY"].map(dayOfWeek=>({dayOfWeek,openTime:"08:00",closeTime:"22:00",enabled:false}))})],
   ["out of stock",async(f:any)=>db.doc(`store_product_configs/${f.store}_${f.product}`).update({availability:"OUT_OF_STOCK"})],
   ["category inactive",async(f:any)=>db.doc(`categories/${f.category}`).update({isActive:false})],
