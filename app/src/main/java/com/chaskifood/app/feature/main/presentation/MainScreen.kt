@@ -43,8 +43,6 @@ fun MainScreen(
     cartUnits: Long? = null,
     onRestaurantClick: (String) -> Unit = {},
     onProductClick: (String, String) -> Unit = { _, _ -> },
-    onOpenCategories: () -> Unit = {},
-    onOpenFood: (String) -> Unit = {},
     onOpenOrder: (String) -> Unit = {},
     onOpenMyPurchases: () -> Unit = {},
     onOpenPaymentMethods: () -> Unit = {},

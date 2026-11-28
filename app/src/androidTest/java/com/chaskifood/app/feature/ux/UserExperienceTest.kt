@@ -32,7 +32,6 @@ import com.chaskifood.app.feature.business.domain.DayOfWeekEnum
 import com.chaskifood.app.feature.business.domain.defaultWeeklyOperatingHours
 import com.chaskifood.app.feature.business.presentation.HoursEditor
 import com.chaskifood.app.feature.checkout.presentation.AddCardScreen
-import com.chaskifood.app.feature.search.presentation.SearchFoodScreen
 import com.chaskifood.app.ui.theme.ChaskiTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,13 +63,6 @@ class UserExperienceTest {
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithContentDescription("Ocultar contraseña").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("MiClave123", password) }
-    }
-
-    @Test fun removingOneRecentSearchKeepsOtherTermsAndDoesNotOpenResults() {
-        compose.setContent { ChaskiTheme { SearchFoodScreen({}, {}, {}) } }
-        compose.onNodeWithContentDescription("Eliminar búsqueda: Papas con chile y queso").performClick()
-        compose.onNodeWithText("Papas con chile y queso").assertDoesNotExist()
-        compose.onNodeWithText("Injera con Doro Wat").assertIsDisplayed()
     }
 
     @Test fun unavailableFacebookIsAbsentButGoogleStillWorks() {

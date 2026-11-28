@@ -71,7 +71,6 @@ import com.chaskifood.app.feature.profile.presentation.LocationPickerScreen
 import com.chaskifood.app.feature.profile.presentation.PaymentMethodsScreen
 import com.chaskifood.app.feature.profile.presentation.ReferFriendScreen
 import com.chaskifood.app.feature.restaurants.presentation.RestaurantsScreen
-import com.chaskifood.app.feature.search.presentation.FoodsPerCategoryScreen
 import com.chaskifood.app.feature.search.presentation.FilterScreen
 import com.chaskifood.app.feature.search.presentation.ProductDetailScreen
 import com.chaskifood.app.feature.search.presentation.StoreOfferScreen
@@ -328,12 +327,6 @@ fun ChaskiNavHost(
                                 .replace("{productId}", Uri.encode(productId)),
                         )
                     },
-                    onOpenCategories = {
-                        navController.navigate(ChaskiDestinations.SEARCH_CATEGORIES)
-                    },
-                    onOpenFood = {
-                        navController.navigate(ChaskiDestinations.MENU_TOPPING)
-                    },
                     onOpenOrder = { orderId -> navController.navigateToOrderDetail(orderId) },
                     onOpenMyPurchases = { navController.navigate(ChaskiDestinations.MY_ORDERS) { launchSingleTop = true } },
                     onOpenPaymentMethods = {
@@ -512,30 +505,6 @@ fun ChaskiNavHost(
                     )
                 }
             }
-            protectedComposable(access, navController, ChaskiDestinations.SEARCH_CATEGORIES) {
-                androidx.compose.material3.Scaffold(
-                    containerColor = com.chaskifood.app.ui.theme.ChaskiBackground,
-                    bottomBar = {
-                        AccessFlowBottomBar(
-                            selected = com.chaskifood.app.ui.components.FlowTab.Home,
-                            onTabClick = onTabSelected,
-                        )
-                    },
-                ) { innerPadding ->
-                    com.chaskifood.app.feature.search.presentation.SearchCategoriesScreen(
-                        onBack = { navController.popBackStack() },
-                        onCategoryClick = { name ->
-                            navController.navigate(
-                                ChaskiDestinations.FOODS_PER_CATEGORY.replace(
-                                    "{category}",
-                                    Uri.encode(name),
-                                ),
-                            )
-                        },
-                        modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
-                    )
-                }
-            }
             protectedComposable(access, navController, ChaskiDestinations.RESTAURANTS) {
                 RestaurantsScreen(
                     onBack = { navController.popBackStack() },
@@ -625,22 +594,6 @@ fun ChaskiNavHost(
                     },
                     onSelectAddress = {
                         navController.navigate(ChaskiDestinations.ADDRESS_BOOK) { launchSingleTop = true }
-                    },
-                )
-            }
-            protectedComposable(access, navController,
-                route = ChaskiDestinations.FOODS_PER_CATEGORY,
-                arguments = listOf(
-                    navArgument("category") { type = NavType.StringType },
-                ),
-            ) { backStackEntry ->
-                val category = backStackEntry.arguments?.getString("category") ?: "Africana"
-                FoodsPerCategoryScreen(
-                    categoryName = category,
-                    onBack = { navController.popBackStack() },
-                    onTabSelected = onTabSelected,
-                    onFoodClick = {
-                        navController.navigate(ChaskiDestinations.MENU_TOPPING)
                     },
                 )
             }
@@ -862,8 +815,6 @@ fun ChaskiNavHost(
 
 // These destinations currently display local sample data, without a purchase/order backend.
 private val demoDestinations = setOf(
-    ChaskiDestinations.SEARCH_CATEGORIES,
-    ChaskiDestinations.FOODS_PER_CATEGORY,
     ChaskiDestinations.FILTER, ChaskiDestinations.MENU_TOPPING,
     ChaskiDestinations.YOUR_ORDER, ChaskiDestinations.PAYMENT,
     ChaskiDestinations.ORDER_PLACED, ChaskiDestinations.ORDER_RATING,

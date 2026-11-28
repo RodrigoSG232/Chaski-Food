@@ -60,10 +60,7 @@ object ChaskiDestinations {
     const val STORE_OPERATIONS = "store_operations"
     const val MANAGE_CATALOG = "manage_catalog"
     const val STORE_PRODUCT_CONFIGURATION = "store_product_configuration"
-
-    const val FOODS_PER_CATEGORY = "foods/{category}"
     const val FILTER = "filter"
-    const val SEARCH_CATEGORIES = "search_categories"
 }
 
 enum class ChaskiTab(
