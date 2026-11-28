@@ -138,7 +138,8 @@ export class RiderIntegrationService{
       if(nextStatus!==order.status)tx.create(orderRef.collection("status_history").doc(`rider_${event.eventSequence}`),{
         schemaVersion:1,fromStatus:order.status,toStatus:nextStatus,actorUid:"CHASKI_RIDER",occurredAt:at});
       const noticeType:Partial<Record<RiderEvent["eventType"],BuyerNoticeType>>={
-        ASSIGNMENT_ACCEPTED:"RIDER_ASSIGNED",PICKED_UP:"ORDER_PICKED_UP",
+        // HU24 (D-A3): ARRIVED_AT_CUSTOMER (not ARRIVED_AT_MERCHANT) tells the buyer the rider is at the destination.
+        ASSIGNMENT_ACCEPTED:"RIDER_ASSIGNED",PICKED_UP:"ORDER_PICKED_UP",ARRIVED_AT_CUSTOMER:"RIDER_ARRIVED",
         COMPLETED_SUCCESSFULLY:"ORDER_DELIVERED",COMPLETED_UNSUCCESSFULLY:"ORDER_DELIVERY_FAILED"};
       const type=noticeType[event.eventType];
       if(type)createBuyerNoticeEvent(tx,this.db,{orderId:event.orderId,buyerUid:order.buyerUid,type,

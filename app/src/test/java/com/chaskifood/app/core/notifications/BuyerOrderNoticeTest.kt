@@ -15,6 +15,8 @@ class BuyerOrderNoticeTest {
             assertNull(BuyerOrderNotice.parse(data + ("recipientUid" to "")))
             assertNull(BuyerOrderNotice.parse(data + ("eventId" to "buyer_notice_${orderId}_${type.name.lowercase()}_0")))
         }
+        // HU24 D-A3: arrival at the destination has its own hint, distinct from the pickup one.
+        assertEquals("Tu repartidor llegó", BuyerNoticeType.RIDER_ARRIVED.title)
         assertNull(BuyerOrderNotice.parse(mapOf("type" to "ORDER_UNKNOWN", "eventId" to "x",
             "orderId" to orderId, "recipientUid" to "buyer_1")))
     }

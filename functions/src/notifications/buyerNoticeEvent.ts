@@ -2,7 +2,7 @@ import { Timestamp, Transaction, Firestore } from "firebase-admin/firestore";
 
 export const BUYER_NOTICE_TYPES = [
   "ORDER_ACCEPTED", "ORDER_REJECTED", "ORDER_READY_FOR_PICKUP", "RIDER_ASSIGNED",
-  "ORDER_PICKED_UP", "ORDER_DELIVERED", "ORDER_DELIVERY_FAILED",
+  "ORDER_PICKED_UP", "RIDER_ARRIVED", "ORDER_DELIVERED", "ORDER_DELIVERY_FAILED",
 ] as const;
 export type BuyerNoticeType = typeof BUYER_NOTICE_TYPES[number];
 

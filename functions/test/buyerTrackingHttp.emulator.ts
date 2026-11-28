@@ -87,8 +87,13 @@ test("acceptance, pickup, GPS/ETA, temporary loss and valid delivery through rea
   for (const secret of ["pickupCode", "riderId", "phone", "assignment", "buyerUid"])
     assert.equal(secret in current.body, false, secret);
   assert.deepEqual((await read(id)).body.position, current.body.position);
-  assert.equal((await event(hu23Event(id, "ARRIVED_AT_CUSTOMER", 3))).status, 200);
+  const arrived = hu23Event(id, "ARRIVED_AT_CUSTOMER", 3);
+  assert.equal((await event(arrived)).status, 200);
+  assert.equal((await event(arrived)).status, 200); // idempotent retry of the same body
   assert.deepEqual((await read(id)).body.position, current.body.position);
+  // HU24 D-A3: exactly one arrival notice for the buyer (deterministic id); ARRIVED_AT_MERCHANT never notifies.
+  assert.equal((await db.doc("order_events/" + buyerNoticeEventId(id,"RIDER_ARRIVED",3)).get()).get("buyerUid"),uid);
+  assert.equal((await db.collection("order_events").where("orderId","==",id).where("type","==","RIDER_ARRIVED").get()).size, 1);
   assert.deepEqual(current.body.storeLocation, { latitude: -12.1, longitude: -77.1 });
   assert.deepEqual(current.body.destinationLocation, { latitude: -12.11, longitude: -77.11 });
   assert.deepEqual(current.body.payment, { method: "CASH_ON_DELIVERY", status: "PENDING", totalMinor: 1300, currency: "PEN", source: null, review: null, excess: null });

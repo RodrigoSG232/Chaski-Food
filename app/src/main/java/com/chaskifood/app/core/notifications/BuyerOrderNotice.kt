@@ -7,6 +7,7 @@ internal enum class BuyerNoticeType(val title: String, val body: String) {
     ORDER_READY_FOR_PICKUP("Pedido listo", "Tu pedido está listo para el recojo."),
     RIDER_ASSIGNED("Repartidor asignado", "Consulta el seguimiento de tu pedido."),
     ORDER_PICKED_UP("Pedido recogido", "Consulta el avance de la entrega."),
+    RIDER_ARRIVED("Tu repartidor llegó", "Está en el punto de entrega de tu pedido."),
     ORDER_DELIVERED("Pedido entregado", "Consulta el estado final de tu pedido."),
     ORDER_DELIVERY_FAILED("Entrega no exitosa", "Consulta el estado final de tu pedido."),
 }
