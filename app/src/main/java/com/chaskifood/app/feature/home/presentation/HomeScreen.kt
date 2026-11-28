@@ -232,4 +232,3 @@ private fun OfferCard(modifier: Modifier = Modifier) {
         Spacer(Modifier.height(ChaskiDimens.SpacingXl))
     }
 }
-

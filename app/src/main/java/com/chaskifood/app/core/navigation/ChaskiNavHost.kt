@@ -49,7 +49,6 @@ import com.chaskifood.app.feature.business.presentation.BusinessStatusScreen
 import com.chaskifood.app.feature.business.presentation.ManageStoresScreen
 import com.chaskifood.app.feature.business.presentation.RegisterBusinessScreen
 import com.chaskifood.app.feature.business.presentation.StoreOperationsScreen
-import com.chaskifood.app.feature.cart.presentation.YourOrderScreen
 import com.chaskifood.app.feature.cart.presentation.CartScreen
 import com.chaskifood.app.feature.cart.presentation.CartViewModel
 import com.chaskifood.app.feature.cart.presentation.CartConfirmationHost
@@ -57,12 +56,9 @@ import com.chaskifood.app.feature.catalog.presentation.ManageCatalogScreen
 import com.chaskifood.app.feature.catalog.presentation.StoreProductConfigurationScreen
 import com.chaskifood.app.feature.checkout.presentation.AddCardScreen
 import com.chaskifood.app.feature.checkout.presentation.RealCheckoutScreen
-import com.chaskifood.app.feature.checkout.presentation.PaymentScreen
 import com.chaskifood.app.feature.main.presentation.MainScreen
 import com.chaskifood.app.feature.profile.presentation.ProfileSettingsScreen
-import com.chaskifood.app.feature.menu.presentation.MenuToppingScreen
 import com.chaskifood.app.feature.onboarding.presentation.OnboardingScreen
-import com.chaskifood.app.feature.orders.presentation.OrderPlacedScreen
 import com.chaskifood.app.feature.orders.presentation.BuyerTrackingScreen
 import com.chaskifood.app.feature.orders.presentation.OrderRatingScreen
 import com.chaskifood.app.feature.profile.presentation.AddLocationScreen
@@ -596,27 +592,6 @@ fun ChaskiNavHost(
                     },
                 )
             }
-            protectedComposable(access, navController, ChaskiDestinations.MENU_TOPPING) {
-                MenuToppingScreen(
-                    onBack = { navController.popBackStack() },
-                    onTabSelected = onTabSelected,
-                    onAddToOrder = {
-                        navController.navigate(ChaskiDestinations.YOUR_ORDER)
-                    },
-                )
-            }
-            protectedComposable(access, navController, ChaskiDestinations.YOUR_ORDER) {
-                YourOrderScreen(
-                    onBack = { navController.popBackStack() },
-                    onTabSelected = onTabSelected,
-                    onCheckout = {
-                        navController.navigate(ChaskiDestinations.CHECKOUT)
-                    },
-                    onAddMoreItems = {
-                        navController.popBackStack(ChaskiDestinations.RESTAURANTS, inclusive = false)
-                    },
-                )
-            }
             protectedComposable(access, navController, ChaskiDestinations.STORE_ORDERS + "/{businessId}/{storeId}",
                 arguments = listOf(navArgument("businessId") { type = NavType.StringType }, navArgument("storeId") { type = NavType.StringType })) {
                 val notificationRefresh by it.savedStateHandle.getStateFlow<String?>("notificationRefresh",null).collectAsStateWithLifecycle()
@@ -656,33 +631,12 @@ fun ChaskiNavHost(
                     onPurchaseFinished = { navController.openMainTab(FlowTab.Orders) },
                 )
             }
-            protectedComposable(access, navController, ChaskiDestinations.PAYMENT) {
-                PaymentScreen(
-                    onBack = { navController.popBackStack() },
-                    onTabSelected = onTabSelected,
-                    onCompletePurchase = {
-                        navController.navigate(ChaskiDestinations.ORDER_PLACED)
-                    },
-                    onAddCard = {
-                        navController.navigate(ChaskiDestinations.ADD_CARD)
-                    },
-                )
-            }
             protectedComposable(access, navController, ChaskiDestinations.ADD_CARD) {
                 AddCardScreen(
                     onBack = { navController.popBackStack() },
                     onTabSelected = onTabSelected,
                 )
             }
-            protectedComposable(access, navController, ChaskiDestinations.ORDER_PLACED) {
-                OrderPlacedScreen(
-                    onTabSelected = onTabSelected,
-                    // Demo flow without an orderId: real tracking is opened from the order (HU23); go to "Pedidos".
-                    onTrackOrder = { navController.openMainTab(FlowTab.Orders) },
-                    onAddMoreOrders = { navController.popBackStack(ChaskiDestinations.MAIN, inclusive = false) },
-                )
-            }
-            // HU23: the only screen that polls tracking. "Ver detalle" returns to the detail when it is the previous screen.
             protectedComposable(access, navController, ChaskiDestinations.ORDER_TRACKING,
                 arguments = listOf(navArgument("orderId") { type = NavType.StringType })) { entry ->
                 val orderId = entry.arguments?.getString("orderId").orEmpty()
@@ -807,9 +761,7 @@ fun ChaskiNavHost(
 
 // These destinations currently display local sample data, without a purchase/order backend.
 private val demoDestinations = setOf(
-    ChaskiDestinations.MENU_TOPPING,
-    ChaskiDestinations.YOUR_ORDER, ChaskiDestinations.PAYMENT,
-    ChaskiDestinations.ORDER_PLACED, ChaskiDestinations.ORDER_RATING,
+    ChaskiDestinations.ORDER_RATING,
 )
 
 /** Mantiene las opciones de cliente intactas y la navegación comercial también en destinos personales. */

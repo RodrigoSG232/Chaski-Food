@@ -27,13 +27,9 @@ object ChaskiDestinations {
     const val RESTAURANT_DETAIL = "restaurant/{storeId}"
     const val PRODUCT_DETAIL = "restaurant/{storeId}/product/{productId}"
     const val CART = "cart"
-    const val MENU_TOPPING = "menu_topping"
-    const val YOUR_ORDER = "your_order"
     const val CHECKOUT = "checkout"
     const val CHECKOUT_RECOVERY = "checkout_recovery"
-    const val PAYMENT = "payment"
     const val ADD_CARD = "add_card"
-    const val ORDER_PLACED = "order_placed"
     /** HU23 (D-A1): real delivery tracking of one own order; the full 64-char ID travels in the route. */
     const val ORDER_TRACKING = "order_tracking/{orderId}"
     const val ORDER_RATING = "order_rating"
