@@ -155,7 +155,22 @@ internal fun RestrictedAccess(state: AccessContextState, access: AccessNavigatio
     val panel = if (state.phase == AccessContextPhase.ERROR && connectivity.activeNetwork == null)
         AuthorizationPanel.OFFLINE else authorizationPanel(state)
     // La navegación a inicio de sesión la hace AccessNavigationEvents al observar SIGNED_OUT.
+    val needsVerification = panel == AuthorizationPanel.EMAIL_VERIFICATION || panel == AuthorizationPanel.RECONCILIATION
+    val verificationModel: com.chaskifood.app.feature.auth.presentation.EmailVerificationViewModel? =
+        if (needsVerification) androidx.hilt.navigation.compose.hiltViewModel() else null
+    val verification = verificationModel?.uiState?.collectAsStateWithLifecycle()?.value
+    // Countdown for the 60 s resend cooldown, ticking only while a cooldown is active.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(verification?.resendAvailableAtMillis) {
+        while ((verification?.resendAvailableAtMillis ?: 0L) > System.currentTimeMillis()) {
+            now = System.currentTimeMillis(); kotlinx.coroutines.delay(1_000)
+        }
+        now = System.currentTimeMillis()
+    }
+    // A confirmed verification refreshes the shared access context: the backend decides the new permissions.
+    LaunchedEffect(verification?.verified) { if (verification?.verified == true) access.retry() }
     AuthorizationPanelContent(panel, onRetry = { access.retry() }, onSignOut = state.origin.session?.let {
         { access.signOut { protected -> com.chaskifood.app.feature.profile.presentation.ProfileViewModel.warnIfUnprotected(context, protected) } }
-    })
+    }, verification = verification, onResendVerification = { verificationModel?.resend() },
+        onConfirmVerified = { verificationModel?.confirmVerified() }, nowMillis = now)
 }

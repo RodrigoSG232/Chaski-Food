@@ -91,8 +91,10 @@ fun AccountScreen(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: ProfileViewModel = hiltViewModel(),
+    verificationModel: com.chaskifood.app.feature.auth.presentation.EmailVerificationViewModel = hiltViewModel(),
 ) {
     val authorize = LocalProtectedAction.current
+    val verification by verificationModel.uiState.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
 
@@ -105,7 +107,8 @@ fun AccountScreen(
         onOpenBusiness, onOpenStoreOperations, onOpenManageCatalog, onOpenStoreProductConfiguration,
         onOpenAdminReview, onOpenAdminSupervision, onOpenAdminAuditLog,
         { authorize { viewModel.signOut { protected -> ProfileViewModel.warnIfUnprotected(context, protected); onSignOut() } } },
-        modifier, onRecoverPurchase, onOpenMyPurchases, onOpenAdminPickupIncidents, onOpenAdminCollectionReviews)
+        modifier, onRecoverPurchase, onOpenMyPurchases, onOpenAdminPickupIncidents, onOpenAdminCollectionReviews,
+        verification = verification, onResendVerification = verificationModel::resend, onConfirmVerified = verificationModel::confirmVerified)
 }
 
 @Composable
@@ -124,6 +127,9 @@ internal fun AccountContent(
     onOpenMyPurchases: () -> Unit = {},
     onOpenAdminPickupIncidents: () -> Unit = {},
     onOpenAdminCollectionReviews: () -> Unit = {},
+    verification: com.chaskifood.app.feature.auth.presentation.EmailVerificationUiState? = null,
+    onResendVerification: () -> Unit = {},
+    onConfirmVerified: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -154,6 +160,17 @@ internal fun AccountContent(
 
         // SECCIÓN PERFIL
         SectionHeader(title = stringResource(R.string.section_profile))
+        // HU34 (Pencil NREZQ «Cuenta · estado del correo»): only accounts with an unverified email see this block.
+        if (currentUser != null && !currentUser.email.isNullOrBlank() && !currentUser.emailVerified && verification?.verified != true) {
+            Text("Tu correo aún no está verificado. Verifícalo para recibir los accesos comerciales que te asignen.",
+                style = MaterialTheme.typography.bodySmall, color = ChaskiTextMuted)
+            verification?.message?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                color = if (verification.error) MaterialTheme.colorScheme.error else ChaskiTextMuted) }
+            androidx.compose.foundation.layout.Row {
+                androidx.compose.material3.TextButton(onClick = onResendVerification, enabled = verification?.busy != true) { Text("Reenviar verificación") }
+                androidx.compose.material3.TextButton(onClick = onConfirmVerified, enabled = verification?.busy != true) { Text("Ya verifiqué") }
+            }
+        }
 
         AccountMenuItem(
             icon = Icons.Filled.Person,

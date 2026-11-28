@@ -358,7 +358,7 @@ class FirebaseAuthRepository @Inject constructor(
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { false }
         return AuthUser(uid = uid, email = email, displayName = displayName,
-            phoneNumber = phoneNumber, isAdmin = isAdmin)
+            phoneNumber = phoneNumber, isAdmin = isAdmin, emailVerified = isEmailVerified)
     }
 
     internal companion object {
