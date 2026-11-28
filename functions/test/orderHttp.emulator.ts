@@ -122,8 +122,13 @@ test("lost response, later expiry and commercial role change still recover origi
   assert.equal((await f.service.confirm({...f.intent,intentId:randomUUID()})).body.outcome,"REJECTED_FINAL");
 });
 test("parallel identical HTTP submissions return one order and one event",async()=>{
-  const f=await fixture(),results=await Promise.all(Array.from({length:6},()=>http(f.buyer.token,"/orders",bodyFor(f.intent))));
-  assert.equal(results.filter(r=>r.status===201).length,1);assert.ok(results.every(r=>[200,201].includes(r.status)),JSON.stringify(results));
+  const f=await fixture();
+  // Diagnosis (no assertion weakened): a transport failure is reported per request instead of aborting the whole test.
+  const settled=await Promise.allSettled(Array.from({length:6},()=>http(f.buyer.token,"/orders",bodyFor(f.intent))));
+  const summary=JSON.stringify(settled.map(s=>s.status==="fulfilled"?{status:s.value.status,code:s.value.body.error?.code}:{transport:String(s.reason)}));
+  assert.ok(settled.every(s=>s.status==="fulfilled"),"transport failure: "+summary);
+  const results=settled.map(s=>(s as PromiseFulfilledResult<{status:number;body:Record<string,any>}>).value);
+  assert.equal(results.filter(r=>r.status===201).length,1,summary);assert.ok(results.every(r=>[200,201].includes(r.status)),JSON.stringify(results));
   assert.equal(new Set(results.map(r=>r.body.receipt.orderId)).size,1);
   const id=orderIdFor(f.buyer.uid,f.intent.intentId);assert.equal((await db.doc(`order_events/${orderEventIdFor(id)}`).get()).get("orderId"),id);
   assert.equal((await db.doc(`food_orders/${id}/status_history/initial`).get()).exists,true);
