@@ -60,8 +60,7 @@ export function aggregateDashboard(input: {businessId:string;storeIds:string[];d
     if(!(completedAt instanceof Timestamp))throw new OrderHttpError("DATA_INCONSISTENT",503,true);
     const bucket=buckets.get(day(completedAt));
     if(!bucket)throw new OrderHttpError("DATA_INCONSISTENT",503,true);
-    const outcome=(d.riderIntegration as {deliveryOutcome?:unknown}|undefined)?.deliveryOutcome ??
-      (d.fulfillmentSimulation as {outcome?:unknown}|undefined)?.outcome;
+    const outcome=(d.riderIntegration as {deliveryOutcome?:unknown}|undefined)?.deliveryOutcome;
     if(d.status!=="COMPLETED" || !["SUCCESS","UNSUCCESSFUL"].includes(String(outcome)))
       throw new OrderHttpError("DATA_INCONSISTENT",503,true);
     if(outcome==="SUCCESS") {

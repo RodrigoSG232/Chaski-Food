@@ -173,29 +173,28 @@ function riderTrackingView(stored:Record<string,any>|undefined){
 }
 
 /**
- * Payment situations Rider may handle: legacy simulated prepayment (nothing to collect), cash still to be collected, or
- * cash already collected by Rider (E4; kept visible in the detail for reconciliation).
+ * Payment situations Rider may handle: cash still to be collected, or cash already collected by Rider
+ * (E4; kept visible in the detail for reconciliation).
  */
-export type RiderPaymentEligibility="LEGACY_PREPAID"|"CASH_PENDING"|"CASH_COLLECTED";
+export type RiderPaymentEligibility="CASH_PENDING"|"CASH_COLLECTED";
 export function riderPaymentEligibility(data:Record<string,any>):RiderPaymentEligibility|null{
   if(typeof data.pickupCode!=="string"||!/^[0-9]{4}$/.test(data.pickupCode))return null;
-  if(data.paymentStatus==="PAID"&&data.paymentSimulation===true)return "LEGACY_PREPAID";
   // E5.4a: a discrepancy reconciled as fully collected (source RECONCILED) is still a Rider cash collection.
   if(data.paymentMethod==="CASH_ON_DELIVERY"&&data.paymentStatus==="PAID"&&["RIDER","RECONCILED"].includes(data.paymentCollection?.source))
     return "CASH_COLLECTED";
-  if(data.paymentMethod==="CASH_ON_DELIVERY"&&data.paymentStatus==="PENDING"&&data.paymentSimulation!==true)return "CASH_PENDING";
+  if(data.paymentMethod==="CASH_ON_DELIVERY"&&data.paymentStatus==="PENDING")return "CASH_PENDING";
   return null;
 }
 
 /** E4: every payment situation accepts the full event flow; state, assignment and collection rules decide the rest. */
 export function riderEventAllowedForPayment(eligibility:RiderPaymentEligibility,_eventType:RiderEventType):boolean{
-  return eligibility==="LEGACY_PREPAID"||eligibility==="CASH_PENDING"||eligibility==="CASH_COLLECTED";
+  return eligibility==="CASH_PENDING"||eligibility==="CASH_COLLECTED";
 }
 
 export type CollectionDecision="RECORDED"|"DISCREPANCY"|"NONE";
 /**
  * E4: the expected amount is Food's authoritative total, never a value declared by Rider. Cash success needs a
- * collection; legacy prepaid and failed deliveries must declare none.
+ * collection; failed deliveries (and already collected cash) must declare none.
  */
 export function decideCollection(eligibility:RiderPaymentEligibility,expectedMinor:number,event:RiderEvent):CollectionDecision{
   if(!event.eventType.startsWith("COMPLETED_"))return "NONE";

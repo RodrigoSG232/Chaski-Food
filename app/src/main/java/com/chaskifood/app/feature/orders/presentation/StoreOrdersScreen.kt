@@ -47,8 +47,7 @@ fun StoreOrdersScreen(onBack:()->Unit,viewModel:StoreOrdersViewModel=hiltViewMod
     StoreOrdersContent(state,onBack,{authorize{viewModel.refresh()}},{authorize{viewModel.loadMore()}},
         {id,minutes->authorize{viewModel.accept(id,minutes)}},{id,reason,text->authorize{viewModel.reject(id,reason,text)}},
         {authorize{viewModel.selectStatus(it)}},{id,minutes->authorize{viewModel.extendPreparation(id,minutes)}},
-        {id->authorize{viewModel.markReady(id)}},{id->authorize{viewModel.simulatePickup(id)}},
-        {id->authorize{viewModel.simulateArrival(id)}},{authorize{viewModel.retryPendingExtension()}},
+        {id->authorize{viewModel.markReady(id)}},{authorize{viewModel.retryPendingExtension()}},
         {authorize{viewModel.discardPendingExtension()}},
         onVerifyPickup={id->authorize{viewModel.openPickupVerification(id)}},
         onSubmitPickupCode={code->authorize{viewModel.submitPickupCode(code)}},
@@ -61,7 +60,7 @@ fun StoreOrdersScreen(onBack:()->Unit,viewModel:StoreOrdersViewModel=hiltViewMod
 internal fun StoreOrdersContent(state:StoreOrdersUiState,onBack:()->Unit={},onRefresh:()->Unit={},onMore:()->Unit={},
     onAccept:(String,Int)->Unit={_,_->},onReject:(String,StoreOrderRejectionReason,String?)->Unit={_,_,_->},
     onStatus:(OrderStatus)->Unit={},onExtend:(String,Int)->Unit={_,_->},onReady:(String)->Unit={},
-    onPickup:(String)->Unit={},onArrival:(String)->Unit={},onRetryExtension:()->Unit={},onDiscardExtension:()->Unit={},
+    onRetryExtension:()->Unit={},onDiscardExtension:()->Unit={},
     onVerifyPickup:(String)->Unit={},onSubmitPickupCode:(String)->Unit={},onRetryPickup:()->Unit={},onDismissPickup:()->Unit={},
     onSnackbarShown:()->Unit={},onDismissRiderChange:(String)->Unit={}) {
     val snackbarHost=remember{SnackbarHostState()}
@@ -103,7 +102,7 @@ internal fun StoreOrdersContent(state:StoreOrdersUiState,onBack:()->Unit={},onRe
                         OrderInboxCard(order,expanded==order.orderId,state.respondingOrderId==null,
                             {expanded=if(expanded==order.orderId)null else order.orderId},{accepting=order.orderId},
                             {rejecting=order.orderId},{extending=order.orderId},{onReady(order.orderId)},
-                            {onPickup(order.orderId)},{onArrival(order.orderId)},extending=state.extendingOrderId==order.orderId,
+                            extending=state.extendingOrderId==order.orderId,
                             riderChanged=order.orderId in state.riderChangedOrderIds,onVerifyPickup={onVerifyPickup(order.orderId)},
                             onDismissRiderChange={onDismissRiderChange(order.orderId)})
                     }
@@ -117,7 +116,7 @@ internal fun StoreOrdersContent(state:StoreOrdersUiState,onBack:()->Unit={},onRe
 }
 @Composable private fun OrderInboxCard(order:StoreOrderSummary,expanded:Boolean,actionsEnabled:Boolean,onToggle:()->Unit,
     onAccept:()->Unit,onReject:()->Unit,onExtend:()->Unit,onReady:()->Unit,
-    onPickup:()->Unit,onArrival:()->Unit,extending:Boolean=false,riderChanged:Boolean=false,onVerifyPickup:()->Unit={},
+    extending:Boolean=false,riderChanged:Boolean=false,onVerifyPickup:()->Unit={},
     onDismissRiderChange:()->Unit={}) {
     val date=remember(order.createdAtEpochMillis){SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.forLanguageTag("es-PE")).apply{
         timeZone=TimeZone.getTimeZone("America/Lima")}.format(Date(order.createdAtEpochMillis))}
@@ -126,7 +125,7 @@ internal fun StoreOrdersContent(state:StoreOrdersUiState,onBack:()->Unit={},onRe
         OrderStatus.PREPARING->"En preparación"
         OrderStatus.READY_FOR_PICKUP->when{order.pickup?.locked==true->"Recojo bloqueado";order.pickup?.verified==true->"Código verificado"
             else->"Listo para recojo"}
-        OrderStatus.IN_DELIVERY->if(order.simulationStage=="AT_CUSTOMER")"Repartidor llegó" else "En reparto"
+        OrderStatus.IN_DELIVERY->"En reparto"
     }
     val statusBackground=when(order.status) {
         OrderStatus.PENDING_CONFIRMATION->ChaskiStatusPendingBg
@@ -204,14 +203,6 @@ internal fun StoreOrdersContent(state:StoreOrdersUiState,onBack:()->Unit={},onRe
                     ChaskiButton("Marcar pedido listo",onClick=onReady,enabled=actionsEnabled)
                     ChaskiButton("Ampliar tiempo",onClick=onExtend,enabled=actionsEnabled,
                         variant=ChaskiButtonVariant.Outlined)
-                } else if(order.status==OrderStatus.READY_FOR_PICKUP && !order.riderManaged) {
-                    // UI only: hiding this is not a security barrier; the backend must reject it for Rider orders (E5–E7).
-                    ChaskiButton("Pedido recogido",onClick=onPickup,enabled=actionsEnabled)
-                    Text("Simulación temporal desde Food.",style=MaterialTheme.typography.bodySmall,color=ChaskiTextMuted)
-                } else if(order.status==OrderStatus.IN_DELIVERY && order.simulationStage=="ON_THE_WAY") {
-                    ChaskiButton("Simular llegada del repartidor",onClick=onArrival,enabled=actionsEnabled)
-                } else if(order.status==OrderStatus.IN_DELIVERY && order.simulationStage=="AT_CUSTOMER") {
-                    Text("Esperando confirmación de recepción del cliente.",style=MaterialTheme.typography.bodySmall)
                 }
             }
         }

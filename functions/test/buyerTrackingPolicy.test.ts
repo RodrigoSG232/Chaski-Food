@@ -56,11 +56,7 @@ test("optional ETA preserves old Rider payloads and validates the proposed exten
     assert.throws(() => parseRiderTracking({ ...body, estimatedArrivalAt: bad }));
 });
 
-test("la entrega simulada muestra etapa sin inventar ubicación ni Rider",()=>{
-  const simulated=projectBuyerTracking(id,{schemaVersion:1,orderId:id,status:"IN_DELIVERY",
-    fulfillmentSimulation:{stage:"AT_CUSTOMER"}},now);
-  assert.equal(simulated.stage,"AT_CUSTOMER");
-  assert.equal(simulated.assigned,false);
-  assert.equal(simulated.position,null);
-  assert.equal(simulated.riderName,null);
+test("un pedido en reparto sin asignación Rider (p. ej. un dato de la antigua simulación) es inconsistente",()=>{
+  assert.throws(()=>projectBuyerTracking(id,{schemaVersion:1,orderId:id,status:"IN_DELIVERY",
+    fulfillmentSimulation:{stage:"AT_CUSTOMER"}},now),/DATA_INCONSISTENT/);
 });

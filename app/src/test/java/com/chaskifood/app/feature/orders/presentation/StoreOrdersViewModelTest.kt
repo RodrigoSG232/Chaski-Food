@@ -39,11 +39,6 @@ class StoreOrdersViewModelTest {
             extensions+=orderId to extension;extensionGate?.await();return this.extension
         }
         override suspend fun markReady(context:StoreOrdersContext,orderId:String)=ready
-        var simulation:SimulatedStoreDeliveryResult=SimulatedStoreDeliveryResult.Unavailable
-        val simulated=mutableListOf<String>()
-        override suspend fun simulatePickup(context:StoreOrdersContext,orderId:String):SimulatedStoreDeliveryResult {
-            simulated+=orderId;return simulation
-        }
         val pickups=mutableListOf<PickupVerificationAttempt>()
         var pickup:PickupVerificationResult=PickupVerificationResult.Unavailable
         override suspend fun verifyPickup(context:StoreOrdersContext,orderId:String,attempt:PickupVerificationAttempt):PickupVerificationResult {
@@ -300,24 +295,5 @@ class StoreOrdersViewModelTest {
         assertEquals("Efectivo al recibir · PEN",storePaymentText(order(null,null)))
         assertThrows(IllegalArgumentException::class.java){order(OrderPaymentStatus.PAID,1300)}
         assertThrows(IllegalArgumentException::class.java){order(OrderPaymentStatus.PENDING,500)}
-    }
-    // ---- HU21 P1-a: Food simulation rejected with 409 RIDER_MANAGED (store in the Rider pilot scope)
-    @Test fun riderManagedSimulationExplainsAndReloadsTheInbox()=runTest {
-        val repo=Repo(StoreOrdersAuthorization.Allowed(context()));val vm=readyVm(repo,StorePickup(null,false,false,5));runCurrent()
-        val before=repo.calls;repo.simulation=SimulatedStoreDeliveryResult.RiderManaged
-        vm.simulatePickup(orderId);runCurrent()
-        assertEquals(listOf(orderId),repo.simulated);assertEquals(before+1,repo.calls)
-        assertEquals(RIDER_MANAGED_NOTICE,vm.state.value.message);assertNull(vm.state.value.respondingOrderId)
-        assertEquals(OrderStatus.READY_FOR_PICKUP,vm.state.value.orders.single().status)
-        assertFalse(vm.state.value.accessDenied)
-    }
-    @Test fun validSimulationStillReloadsWithoutNoticeAndOtherConflictsKeepTheirMessage()=runTest {
-        val repo=Repo(StoreOrdersAuthorization.Allowed(context()));val vm=readyVm(repo,StorePickup(null,false,false,5));runCurrent()
-        val before=repo.calls;repo.simulation=SimulatedStoreDeliveryResult.Updated
-        vm.simulatePickup(orderId);runCurrent()
-        assertEquals(before+1,repo.calls);assertNull(vm.state.value.message)
-        repo.simulation=SimulatedStoreDeliveryResult.StateChanged
-        vm.simulatePickup(orderId);runCurrent()
-        assertEquals(before+1,repo.calls);assertEquals("El pedido cambió. Actualiza la bandeja.",vm.state.value.message)
     }
 }

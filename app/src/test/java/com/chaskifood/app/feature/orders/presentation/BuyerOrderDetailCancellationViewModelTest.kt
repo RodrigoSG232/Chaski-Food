@@ -41,8 +41,6 @@ class BuyerOrderDetailCancellationViewModelTest {
         val details = ArrayDeque<BuyerOrderDetailResult>()
         var cancellationResult: BuyerOrderCancellationResult = BuyerOrderCancellationResult.Unavailable
         var cancellationCalls = 0
-        var paymentResult: SimulatedPaymentResult = SimulatedPaymentResult.Unavailable
-        var paymentCalls = 0
         override fun observeSession(): Flow<BuyerOrdersSession?> = sessions
         override fun isCurrent(session: BuyerOrdersSession) = sessions.value == session
         override suspend fun page(session: BuyerOrdersSession, phase: BuyerOrderPhase, cursor: String?) = BuyerOrdersResult.Unavailable
@@ -50,10 +48,6 @@ class BuyerOrderDetailCancellationViewModelTest {
         override suspend fun cancel(session: BuyerOrdersSession, orderId: String): BuyerOrderCancellationResult {
             cancellationCalls++
             return cancellationResult
-        }
-        override suspend fun simulatePayment(session: BuyerOrdersSession, orderId: String): SimulatedPaymentResult {
-            paymentCalls++
-            return paymentResult
         }
     }
 
@@ -103,21 +97,4 @@ class BuyerOrderDetailCancellationViewModelTest {
         assertEquals("El estado del pedido cambió. Ya no se puede cancelar desde aquí.", viewModel.state.value.notice)
     }
 
-    @Test fun preparingOrderSimulatesPaymentAndReloadsAsPaid() = runTest {
-        val repo = Repo(session).apply {
-            details += BuyerOrderDetailResult.Loaded(detail("PREPARING"))
-            details += BuyerOrderDetailResult.Loaded(detail("PREPARING", OrderPaymentStatus.PAID))
-            paymentResult = SimulatedPaymentResult.Paid
-        }
-        val viewModel = BuyerOrderDetailViewModel(repo, SavedStateHandle(mapOf("orderId" to orderId)))
-        runCurrent()
-
-        viewModel.simulatePayment()
-        runCurrent()
-
-        assertEquals(1, repo.paymentCalls)
-        assertEquals(OrderPaymentStatus.PAID, viewModel.state.value.detail?.paymentStatus)
-        assertEquals("Pago simulado correctamente. El código de recojo ya fue generado.", viewModel.state.value.notice)
-        assertFalse(viewModel.state.value.paying)
-    }
 }

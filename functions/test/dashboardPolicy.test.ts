@@ -49,12 +49,14 @@ test("authorized malformed or overflowing amounts fail instead of showing partia
     ...completed({subtotalMinor:1})]}));
 });
 
-test("la entrega simulada suma ventas solo después de registrar efectivo",()=>{
+test("una entrega de Rider suma ventas solo después de registrar efectivo; la antigua simulación ya no cuenta",()=>{
   const base={businessId:"business",storeIds:["store"],dates:["2026-11-08"],created:[]};
   const completed=[row("cash","store","2026-11-08T12:00:00Z",{
     completedAt:date("2026-11-08T13:00:00Z"),status:"COMPLETED",paymentStatus:"PAID",
-    fulfillmentSimulation:{outcome:"SUCCESS"},subtotalMinor:1800})];
+    riderIntegration:{deliveryOutcome:"SUCCESS"},subtotalMinor:1800})];
   assert.equal(aggregateDashboard({...base,completed}).salesMinor,1800);
+  assert.throws(()=>aggregateDashboard({...base,completed:[{...completed[0],
+    data:{...completed[0].data,riderIntegration:undefined,fulfillmentSimulation:{outcome:"SUCCESS"}}}]}));
   assert.throws(()=>aggregateDashboard({...base,completed:[{...completed[0],
     data:{...completed[0].data,paymentStatus:"PENDING"}}]}));
 });

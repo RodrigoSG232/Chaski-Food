@@ -36,7 +36,6 @@ class HttpBuyerOrdersRepositoryTest {
     private fun repo(page: (String, String?) -> Response<BuyerOrdersResponse> = { _, _ -> Response.success(BuyerOrdersResponse(1, "ACTIVE", listOf(summary()), null)) },
         detail: (String) -> Response<BuyerOrderDetailEnvelope> = { Response.success(BuyerOrderDetailEnvelope(1, detail())) },
         cancel: (String) -> Response<BuyerOrderCancellationResponse> = { Response.success(BuyerOrderCancellationResponse(1, "CANCELLED", "CANCELLED")) },
-        payment: (String) -> Response<SimulatedPaymentResponse> = { Response.success(SimulatedPaymentResponse(1, "PAID", "PAID")) },
         tracking: (String) -> Response<BuyerTrackingResponse> = { error(503) }) =
         HttpBuyerOrdersRepository(object : BuyerOrdersApi {
             override suspend fun tracking(authorization: String, orderId: String): Response<BuyerTrackingResponse> {
@@ -47,9 +46,6 @@ class HttpBuyerOrdersRepositoryTest {
             }
             override suspend fun detail(authorization: String, orderId: String) = detail(orderId)
             override suspend fun cancel(authorization: String, orderId: String) = cancel(orderId)
-            override suspend fun simulatePayment(authorization: String, orderId: String) = payment(orderId)
-            override suspend fun confirmReceived(authorization:String,orderId:String) =
-                Response.success(ConfirmReceivedResponse(1,"COMPLETED","COMPLETED","PAID"))
         }, tokens, sessions)
     private fun <T> error(code: Int): Response<T> = Response.error(code, "{}".toResponseBody())
 
@@ -80,14 +76,6 @@ class HttpBuyerOrdersRepositoryTest {
             Response.success(BuyerOrderCancellationResponse(1, "CANCELLED", "PREPARING")) }).cancel(session, id))
     }
 
-    @Test fun simulatedPaymentMapsSuccessAndConflicts() = runTest {
-        assertEquals(SimulatedPaymentResult.Paid, repo().simulatePayment(session, id))
-        assertEquals(SimulatedPaymentResult.NotAllowed,
-            repo(payment = { error(409) }).simulatePayment(session, id))
-        assertEquals(SimulatedPaymentResult.Unavailable,
-            repo(payment = { Response.success(SimulatedPaymentResponse(1, "PAID", "PENDING")) })
-                .simulatePayment(session, id))
-    }
 
     @Test fun mapsPagesAndDetailWithExactAmountsAndHistory() = runTest {
         val loaded = repo().page(session, BuyerOrderPhase.ACTIVE) as BuyerOrdersResult.Loaded

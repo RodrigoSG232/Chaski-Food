@@ -18,7 +18,7 @@ export const BUYER_SCAN_BUDGET = 200;
 export const BUYER_ITEM_PREVIEW = 2;
 /** Fields the projections need; everything else (buyer identity, hashes, quote) is never read into the response. */
 export const BUYER_ORDER_FIELDS = ["schemaVersion", "orderId", "buyerUid", "status", "createdAt", "items", "subtotalMinor",
-  "deliveryFeeMinor","tipMinor", "totalMinor", "currency", "paymentMethod","paymentStatus", "storeSnapshot", "businessSnapshot", "riderIntegration.deliveryOutcome", "fulfillmentSimulation.outcome"] as const;
+  "deliveryFeeMinor","tipMinor", "totalMinor", "currency", "paymentMethod","paymentStatus", "storeSnapshot", "businessSnapshot", "riderIntegration.deliveryOutcome"] as const;
 
 const inconsistent = (): never => { throw new OrderHttpError("DATA_INCONSISTENT", 503, true); };
 
@@ -47,7 +47,7 @@ export function projectBuyerOrderSummary(id: string, data: Record<string, any>, 
         ({ name: item.name, quantity: item.quantity })),
       itemLineCount: core.items.length,
       totalMinor: core.totalMinor, currency: core.currency,
-      ...(data.riderIntegration?.deliveryOutcome || data.fulfillmentSimulation?.outcome ?
+      ...(data.riderIntegration?.deliveryOutcome ?
         { deliveryOutcome: buyerDeliveryOutcome(data) } : {}) };
   } catch (error) {
     if (error instanceof OrderHttpError) throw error;
@@ -56,7 +56,7 @@ export function projectBuyerOrderSummary(id: string, data: Record<string, any>, 
 }
 
 function buyerDeliveryOutcome(data: Record<string, any>): "SUCCESS" | "UNSUCCESSFUL" {
-  const outcome = data.riderIntegration?.deliveryOutcome ?? data.fulfillmentSimulation?.outcome;
+  const outcome = data.riderIntegration?.deliveryOutcome;
   if (data.status !== "COMPLETED" || (outcome !== "SUCCESS" && outcome !== "UNSUCCESSFUL")) return inconsistent();
   return outcome;
 }
@@ -113,8 +113,8 @@ export function projectBuyerOrderDetail(id: string, data: Record<string, any>, u
       items: core.items, subtotalMinor: core.subtotalMinor, deliveryFeeMinor: core.deliveryFeeMinor,tipMinor:core.tipMinor,
       paymentMethod: core.paymentMethod,paymentStatus:data.paymentStatus,
       // E4 (additive): who registered the payment and whether a collection is under review; never amounts or actors.
-      // E5.4a: a reconciled full collection is still "registered on delivery" for the buyer (RIDER keeps current APKs working).
-      paymentSource: ["RIDER", "RECONCILED"].includes(data.paymentCollection?.source) ? "RIDER" : data.paymentStatus === "PAID" && data.paymentSimulation === true ? "SIMULATED" : null,
+      // E5.4a: a reconciled full collection is still "registered on delivery" for the buyer.
+      paymentSource: ["RIDER", "RECONCILED"].includes(data.paymentCollection?.source) ? "RIDER" : null,
       paymentReview: buyerPaymentReview(data), paymentExcess: buyerPaymentExcess(data), statusHistory, estimatedPreparationMinutes, estimatedReadyAtEpochMillis,
       ...extension, ...(summary.status === "REJECTED" ? buyerRejection(data) : {}) };
   } catch (error) {

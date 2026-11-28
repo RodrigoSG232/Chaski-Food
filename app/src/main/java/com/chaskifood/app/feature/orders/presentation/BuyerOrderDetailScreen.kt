@@ -65,28 +65,22 @@ fun BuyerOrderDetailScreen(onBack: () -> Unit, notificationRefresh: String? = nu
         }
     }
     BuyerOrderDetailContent(state, onBack, onRefresh = { viewModel.refresh(); trackingModel.refresh() }, onCancel = viewModel::cancel,
-        onConfirmReceived = { viewModel.confirmReceived(); trackingModel.refresh() }, trackingState = trackingState,
+        trackingState = trackingState,
         onTrackingRefresh = trackingModel::refresh)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () -> Unit, onRefresh: () -> Unit,
-    onCancel: () -> Unit = {}, onConfirmReceived: () -> Unit = {},
+    onCancel: () -> Unit = {},
     trackingState: BuyerTrackingUiState? = null, onTrackingRefresh: () -> Unit = {}) {
     val detail = state.detail
     var confirmCancellation by remember { mutableStateOf(false) }
-    var confirmDelivery by remember { mutableStateOf(false) }
     if (confirmCancellation) AlertDialog(onDismissRequest = { confirmCancellation = false },
         title = { Text("Cancelar pedido") },
         text = { Text("¿Confirmas que deseas cancelar este pedido?") },
         confirmButton = { TextButton(onClick = { confirmCancellation = false; onCancel() }) { Text("Confirmar") } },
         dismissButton = { TextButton(onClick = { confirmCancellation = false }) { Text("Volver") } })
-    if (confirmDelivery) AlertDialog(onDismissRequest = { confirmDelivery = false },
-        title = { Text("Confirmar recepción") },
-        text = { Text("Esta simulación registra la entrega y el pago en efectivo. No se realiza ningún cobro real.") },
-        confirmButton = { TextButton(onClick = { confirmDelivery = false; onConfirmReceived() }) { Text("Confirmar") } },
-        dismissButton = { TextButton(onClick = { confirmDelivery = false }) { Text("Volver") } })
     Scaffold(containerColor = ChaskiBackground, topBar = {
         ChaskiAppBar(title = detail?.let { "Pedido #${shortOrderId(it.summary.orderId)}" } ?: "Detalle del pedido", onBackClick = onBack)
     }) { padding ->
@@ -97,8 +91,8 @@ internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () 
                     "Por seguridad, cerramos la vista al cambiar de cuenta o cerrar sesión.")
                 state.notFound -> OrdersMessage(Icons.Filled.SearchOff, "No encontramos este pedido",
                     "Puede que no exista o que no pertenezca a esta cuenta.", "Volver a mis pedidos", ChaskiButtonVariant.Outlined, onBack)
-                detail != null -> DetailBody(detail, state.message, state.notice, state.cancelling, state.paying, onRefresh,
-                    { confirmCancellation = true }, { confirmDelivery = true }, trackingState, onTrackingRefresh)
+                detail != null -> DetailBody(detail, state.message, state.notice, state.cancelling, onRefresh,
+                    { confirmCancellation = true }, trackingState, onTrackingRefresh)
                 state.message != null -> OrdersMessage(Icons.Filled.WifiOff, "No pudimos cargar el pedido", state.message,
                     "Reintentar", ChaskiButtonVariant.Primary, onRefresh)
                 else -> OrdersLoading("Cargando el pedido…")
@@ -108,8 +102,8 @@ internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () 
 }
 
 @Composable
-private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: String?, cancelling: Boolean, paying: Boolean,
-    onRetry: () -> Unit, onCancel: () -> Unit, onConfirmReceived: () -> Unit,
+private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: String?, cancelling: Boolean,
+    onRetry: () -> Unit, onCancel: () -> Unit,
     trackingState: BuyerTrackingUiState?, onTrackingRefresh: () -> Unit) {
     val summary = detail.summary
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(ChaskiDimens.SpacingLg),
@@ -241,10 +235,6 @@ private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: Strin
                 buyerExcessText(detail.paymentExcess)?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = ChaskiTextPrimary)
                 }
-                Text("No se realiza ningún cobro real.", style = MaterialTheme.typography.bodySmall, color = ChaskiTextTertiary)
-                if (summary.status == "IN_DELIVERY" && trackingState?.tracking?.stage == "AT_CUSTOMER")
-                    ChaskiButton(if (paying) "Confirmando…" else "Pedido recibido y efectivo entregado",
-                        onClick = onConfirmReceived, enabled = !paying, variant = ChaskiButtonVariant.Primary)
             }
         }
     }

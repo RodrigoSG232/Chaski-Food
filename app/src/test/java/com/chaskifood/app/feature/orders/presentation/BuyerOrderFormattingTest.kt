@@ -27,12 +27,12 @@ class BuyerOrderFormattingTest {
         for (status in listOf("PENDING_CONFIRMATION", "PREPARING", "READY_FOR_PICKUP", "IN_DELIVERY", "COMPLETED", "UNKNOWN_STATE"))
             assertEquals("Efectivo pendiente hasta la entrega", buyerPaymentText(status, OrderPaymentStatus.PENDING))
         for (status in listOf("COMPLETED", "CANCELLED", "REJECTED"))
-            assertEquals("Efectivo registrado · simulación", buyerPaymentText(status, OrderPaymentStatus.PAID))
+            assertEquals("Pago registrado", buyerPaymentText(status, OrderPaymentStatus.PAID))
     }
 
-    @Test fun e4PaymentTextsDistinguishRiderSimulationReviewAndFailedDelivery() {
+    @Test fun e4PaymentTextsDistinguishRiderReviewAndFailedDelivery() {
         assertEquals("Pago registrado contra entrega", buyerPaymentText("COMPLETED", OrderPaymentStatus.PAID, BuyerPaymentSource.RIDER))
-        assertEquals("Efectivo registrado · simulación", buyerPaymentText("COMPLETED", OrderPaymentStatus.PAID, BuyerPaymentSource.SIMULATED))
+        assertEquals("Pago registrado", buyerPaymentText("COMPLETED", OrderPaymentStatus.PAID))
         assertEquals("Pago en revisión", buyerPaymentText("COMPLETED", OrderPaymentStatus.PENDING, inReview = true, deliveryOutcome = "SUCCESS"))
         assertEquals("Sin cobro: la entrega no se completó",
             buyerPaymentText("COMPLETED", OrderPaymentStatus.PENDING, deliveryOutcome = "UNSUCCESSFUL"))

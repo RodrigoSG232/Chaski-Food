@@ -24,9 +24,6 @@ import retrofit2.http.*
     val paymentSource: String? = null, val paymentReview: String? = null, val paymentExcess: BuyerPaymentExcessResponse? = null)
 @Serializable internal data class BuyerPaymentExcessResponse(val amountMinor: Long, val status: String)
 @Serializable internal data class BuyerOrderCancellationResponse(val contractVersion: Int, val outcome: String, val status: String)
-@Serializable internal data class SimulatedPaymentResponse(val contractVersion: Int, val outcome: String, val paymentStatus: String)
-@Serializable internal data class ConfirmReceivedResponse(val contractVersion:Int,val outcome:String,
-    val status:String,val paymentStatus:String)
 @Serializable internal data class BuyerOrderDeliveryResponse(val label: String?, val addressText: String, val reference: String?,
     val instructions: String?)
 @Serializable internal data class BuyerOrderStatusResponse(val status: String, val statusKnown: Boolean, val occurredAtEpochMillis: Long)
@@ -41,12 +38,6 @@ internal interface BuyerOrdersApi {
     suspend fun detail(@Header("Authorization") authorization: String, @Path("orderId") orderId: String): Response<BuyerOrderDetailEnvelope>
     @POST("me/orders/{orderId}/cancel")
     suspend fun cancel(@Header("Authorization") authorization: String, @Path("orderId") orderId: String): Response<BuyerOrderCancellationResponse>
-    @POST("me/orders/{orderId}/simulate-payment")
-    suspend fun simulatePayment(@Header("Authorization") authorization: String,
-        @Path("orderId") orderId: String): Response<SimulatedPaymentResponse>
-    @POST("me/orders/{orderId}/confirm-received")
-    suspend fun confirmReceived(@Header("Authorization") authorization:String,
-        @Path("orderId") orderId:String):Response<ConfirmReceivedResponse>
 }
 
 @Serializable internal data class BuyerTrackingResponse(

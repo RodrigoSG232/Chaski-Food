@@ -64,7 +64,7 @@ sealed interface PickupVerificationResult {
 class StoreOrderSummary(val orderId:String,val createdAtEpochMillis:Long,items:List<StoreOrderLine>,val amounts:OrderAmounts,
     val status:OrderStatus=OrderStatus.PENDING_CONFIRMATION,val paymentMethod:OrderPaymentMethod=OrderPaymentMethod.CASH_ON_DELIVERY,
     val estimatedPreparationMinutes:Int?=null,val estimatedReadyAtEpochMillis:Long?=null,
-    val readyAtEpochMillis:Long?=null,val simulationStage:String?=null,
+    val readyAtEpochMillis:Long?=null,
     val estimateRevision:Long=0,val preparationExtendedMinutes:Int=0,val pickup:StorePickup?=null,
     /** E4: null on older backends; PENDING carries what the rider still has to collect. */
     val paymentStatus:OrderPaymentStatus?=null,val amountToCollectMinor:Long?=null) {
@@ -79,7 +79,6 @@ class StoreOrderSummary(val orderId:String,val createdAtEpochMillis:Long,items:L
         // E3: the pickup code is never required (nor kept) on the store side; the rider dictates it.
         if(status==OrderStatus.READY_FOR_PICKUP)require(readyAtEpochMillis!=null&&readyAtEpochMillis in 1..MAX_ORDER_EPOCH_MILLIS)
         else require(readyAtEpochMillis==null&&pickup==null)
-        require(simulationStage==null || (status==OrderStatus.IN_DELIVERY && simulationStage in setOf("ON_THE_WAY","AT_CUSTOMER")))
         require(estimateRevision>=0 && preparationExtendedMinutes>=0)
         when(paymentStatus){
             OrderPaymentStatus.PENDING->require(amountToCollectMinor==amounts.totalMinor)
@@ -89,9 +88,9 @@ class StoreOrderSummary(val orderId:String,val createdAtEpochMillis:Long,items:L
     }
     fun withExtension(estimatedReadyAtEpochMillis:Long,estimateRevision:Long,preparationExtendedMinutes:Int)=StoreOrderSummary(orderId,
         createdAtEpochMillis,items,amounts,status,paymentMethod,estimatedPreparationMinutes,estimatedReadyAtEpochMillis,
-        readyAtEpochMillis,simulationStage,estimateRevision,preparationExtendedMinutes,pickup,paymentStatus,amountToCollectMinor)
-    /** Rider manages the order once assigned, or once picked up without a Food simulation stage (UI hint only, not security). */
-    val riderManaged get()=pickup?.assignment!=null || (status==OrderStatus.IN_DELIVERY && simulationStage==null)
+        readyAtEpochMillis,estimateRevision,preparationExtendedMinutes,pickup,paymentStatus,amountToCollectMinor)
+    /** Rider manages the order once assigned or picked up (UI hint only, not security). */
+    val riderManaged get()=pickup?.assignment!=null || status==OrderStatus.IN_DELIVERY
 }
 class StoreOrdersPage(val storeId:String,val storeName:String,orders:List<StoreOrderSummary>,val nextCursor:String?) {
     val orders:List<StoreOrderSummary> = frozenOrderList(orders)
@@ -168,17 +167,6 @@ sealed interface MarkOrderReadyResult {
     data object StaleContext:MarkOrderReadyResult
     data object Unavailable:MarkOrderReadyResult
 }
-sealed interface SimulatedStoreDeliveryResult {
-    data object Updated:SimulatedStoreDeliveryResult
-    data object StateChanged:SimulatedStoreDeliveryResult
-    /** HU21 P1-a: 409 RIDER_MANAGED — the order (or its store, in the Rider pilot scope) belongs to Chaski Rider. */
-    data object RiderManaged:SimulatedStoreDeliveryResult
-    data object AccessDenied:SimulatedStoreDeliveryResult
-    data object AuthenticationRequired:SimulatedStoreDeliveryResult
-    data object NotFound:SimulatedStoreDeliveryResult
-    data object StaleContext:SimulatedStoreDeliveryResult
-    data object Unavailable:SimulatedStoreDeliveryResult
-}
 interface StoreOrdersRepository {
     fun observeAuthorization(target:StoreOrdersTarget):Flow<StoreOrdersAuthorization>
     fun isCurrent(context:StoreOrdersContext):Boolean
@@ -186,8 +174,6 @@ interface StoreOrdersRepository {
     suspend fun respond(context:StoreOrdersContext,orderId:String,decision:StoreOrderDecision):StoreOrderDecisionResult
     suspend fun extendPreparation(context:StoreOrdersContext,orderId:String,extension:PreparationExtension):PreparationExtensionResult
     suspend fun markReady(context:StoreOrdersContext,orderId:String):MarkOrderReadyResult
-    suspend fun simulatePickup(context:StoreOrdersContext,orderId:String):SimulatedStoreDeliveryResult = SimulatedStoreDeliveryResult.Unavailable
-    suspend fun simulateArrival(context:StoreOrdersContext,orderId:String):SimulatedStoreDeliveryResult = SimulatedStoreDeliveryResult.Unavailable
     suspend fun verifyPickup(context:StoreOrdersContext,orderId:String,attempt:PickupVerificationAttempt):PickupVerificationResult =
         PickupVerificationResult.Unavailable
 }

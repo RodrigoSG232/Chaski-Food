@@ -109,36 +109,6 @@ class StoreOrdersViewModel @Inject constructor(private val repository:StoreOrder
             }
         }
     }
-    fun simulatePickup(orderId:String)=simulateDelivery(orderId,true)
-    fun simulateArrival(orderId:String)=simulateDelivery(orderId,false)
-    private fun simulateDelivery(orderId:String,pickup:Boolean){
-        val expected=usableContext()?:return
-        if(decisionJob?.isActive==true || mutable.value.respondingOrderId!=null ||
-            mutable.value.orders.none{it.orderId==orderId &&
-                (if(pickup)it.status==OrderStatus.READY_FOR_PICKUP
-                else it.status==OrderStatus.IN_DELIVERY&&it.simulationStage=="ON_THE_WAY")})return
-        val ticket=request
-        mutable.update{it.copy(respondingOrderId=orderId,message=null)}
-        decisionJob=viewModelScope.launch{
-            val result=try{if(pickup)repository.simulatePickup(expected,orderId)else repository.simulateArrival(expected,orderId)}
-                catch(e:CancellationException){throw e}catch(_:Exception){SimulatedStoreDeliveryResult.Unavailable}
-            currentCoroutineContext().ensureActive()
-            if(ticket!=request||context!=expected)return@launch
-            when(result){
-                SimulatedStoreDeliveryResult.Updated->{mutable.update{it.copy(respondingOrderId=null)};fetch(expected,null)}
-                SimulatedStoreDeliveryResult.StateChanged,SimulatedStoreDeliveryResult.NotFound->
-                    mutable.update{it.copy(respondingOrderId=null,message="El pedido cambió. Actualiza la bandeja.")}
-                // The server state wins: reload the inbox and keep the explanation as the notice of that reload.
-                SimulatedStoreDeliveryResult.RiderManaged->{mutable.update{it.copy(respondingOrderId=null)}
-                    fetch(expected,null,RIDER_MANAGED_NOTICE)}
-                SimulatedStoreDeliveryResult.AccessDenied,SimulatedStoreDeliveryResult.AuthenticationRequired,
-                SimulatedStoreDeliveryResult.StaleContext->{context=null;mutable.value=StoreOrdersUiState(loading=false,
-                    accessDenied=true,message="Tu autorización cambió.")}
-                SimulatedStoreDeliveryResult.Unavailable->mutable.update{it.copy(respondingOrderId=null,
-                    message="No pudimos registrar la simulación. Inténtalo nuevamente.")}
-            }
-        }
-    }
     fun snackbarShown(){mutable.update{it.copy(snackbar=null)}}
     fun dismissRiderChange(orderId:String){mutable.update{it.copy(riderChangedOrderIds=it.riderChangedOrderIds-orderId)}}
     /** HU21-B: only for a ready order with a current, unverified and unlocked assignment. */
@@ -345,6 +315,3 @@ class StoreOrdersViewModel @Inject constructor(private val repository:StoreOrder
         }
     }
 }
-
-/** HU21 P1-a: shown when foodApi rejects a Food simulation with 409 RIDER_MANAGED. */
-internal const val RIDER_MANAGED_NOTICE="Este pedido lo gestiona Chaski Rider. El recojo no puede simularse desde Food."

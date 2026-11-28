@@ -13,11 +13,9 @@ import { CollectionReconciliationService } from "./orders/collectionReconciliati
 import { parseReconciliationCommand } from "./orders/collectionReconciliationPolicy";
 import { requireFoodAdmin } from "./orders/adminAccess";
 import { parsePickupUnlockRequest, parsePickupVerificationRequest } from "./orders/pickupSecurityPolicy";
-import { FoodDeliverySimulationService } from "./orders/foodDeliverySimulationService";
 import { RiderActivation } from "./integration/riderActivation";
 import { BuyerOrdersReader } from "./orders/buyerOrdersReader";
 import { OrderCancellationService } from "./orders/orderCancellationService";
-import { SimulatedPaymentService } from "./orders/simulatedPaymentService";
 import { OrderService } from "./orders/orderService";
 import { OrderHttpError, parseOrderSubmission } from "./orders/orderRequest";
 import { intentId as validateIntentId } from "./orders/orderModels";
@@ -41,7 +39,7 @@ export interface FoodApiDependencies {
   runtime(): RuntimeEnvironment;
   app(runtime: RuntimeEnvironment): App;
   routeFixture?: string;
-  /** E5: Rider scope (CHASKI_RIDER_ACTIVATION). Absent = DISABLED; an invalid value makes simulations fail closed. */
+  /** E5: Rider scope (CHASKI_RIDER_ACTIVATION). Absent = DISABLED; an invalid value fails closed. */
   riderActivation?: () => RiderActivation;
   routeReader(runtime: RuntimeEnvironment): { reader: RouteReader };
 }
@@ -97,7 +95,6 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
       }
       const extensionPath = /^\/api\/v1\/stores\/([^/]+)\/orders\/([^/]+)\/preparation-extensions\/?$/.exec(request.path);
       const readyPath = /^\/api\/v1\/stores\/([^/]+)\/orders\/([^/]+)\/ready-for-pickup\/?$/.exec(request.path);
-      const storeSimulationPath = /^\/api\/v1\/stores\/([^/]+)\/orders\/([^/]+)\/simulate-(pickup|arrival)\/?$/.exec(request.path);
       const pickupVerificationPath = /^\/api\/v1\/stores\/([^/]+)\/orders\/([^/]+)\/pickup-verifications\/?$/.exec(request.path);
       const pickupIncidentsPath = /^\/api\/v1\/admin\/pickup-incidents\/?$/.test(request.path);
       const pickupUnlockPath = /^\/api\/v1\/admin\/pickup-incidents\/([^/]+)\/unlock\/?$/.exec(request.path);
@@ -150,26 +147,6 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
             .json({ error: error.status === 403 ? "ACCESS_DENIED" : "AUTHORIZATION_UNAVAILABLE" });
           else if (error instanceof URIError) response.status(404).json({ error: "ORDER_NOT_FOUND" });
           else response.status(503).json({ error: "COLLECTION_RECONCILIATION_UNAVAILABLE" });
-        }
-        return;
-      }
-      if (storeSimulationPath) {
-        if (request.method !== "POST") { response.status(405).set("Allow", "POST").json({error:"METHOD_NOT_ALLOWED"}); return; }
-        try {
-          if (Object.keys(request.query).length || request.body && Object.keys(request.body).length)
-            throw new OrderHttpError("INVALID_REQUEST",400);
-          const app=dependencies.app(runtime),auth=getAuth(app);
-          const actor=await verifyCommercialIdentity(auth,request.get("authorization"));
-          response.status(200).json(await new FoodDeliverySimulationService(getFirestore(app),auth,Date.now,dependencies.riderActivation?.()??{mode:"DISABLED"}).storeAction(actor,
-            decodeURIComponent(storeSimulationPath[1]),decodeURIComponent(storeSimulationPath[2]),
-            storeSimulationPath[3] as "pickup"|"arrival"));
-        } catch(error) {
-          if(error instanceof AuthenticationRequired)response.status(401).json({error:"AUTHENTICATION_REQUIRED"});
-          else if(error instanceof OrderHttpError)response.status(error.status).json({error:error.code});
-          else if(error instanceof CommercialAccessError)response.status(error.status===403?403:503)
-            .json({error:error.status===403?"ACCESS_DENIED":"AUTHORIZATION_UNAVAILABLE"});
-          else if(error instanceof URIError)response.status(404).json({error:"ORDER_NOT_FOUND"});
-          else response.status(503).json({error:"SIMULATION_UNAVAILABLE"});
         }
         return;
       }
@@ -256,40 +233,6 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
       const trackingPath = /^\/api\/v1\/me\/orders\/([^/]+)\/tracking\/?$/.exec(request.path);
       const myOrderPath = /^\/api\/v1\/me\/orders\/([^/]+)\/?$/.exec(request.path);
       const cancelPath = /^\/api\/v1\/me\/orders\/([^/]+)\/cancel\/?$/.exec(request.path);
-      const simulatedPaymentPath = /^\/api\/v1\/me\/orders\/([^/]+)\/simulate-payment\/?$/.exec(request.path);
-      const confirmReceivedPath = /^\/api\/v1\/me\/orders\/([^/]+)\/confirm-received\/?$/.exec(request.path);
-      if (confirmReceivedPath) {
-        if (request.method !== "POST") { response.status(405).set("Allow","POST").json({error:"METHOD_NOT_ALLOWED"}); return; }
-        try {
-          if (Object.keys(request.query).length || request.body && Object.keys(request.body).length)
-            throw new OrderHttpError("INVALID_REQUEST",400);
-          const app=dependencies.app(runtime),auth=getAuth(app),uid=await verifyBuyerToken(auth,request.get("authorization"));
-          response.status(200).json(await new FoodDeliverySimulationService(getFirestore(app),auth,Date.now,dependencies.riderActivation?.()??{mode:"DISABLED"})
-            .buyerConfirm(uid,decodeURIComponent(confirmReceivedPath[1])));
-        } catch(error) {
-          if(error instanceof AuthenticationRequired)response.status(401).json({error:"AUTHENTICATION_REQUIRED"});
-          else if(error instanceof OrderHttpError)response.status(error.status).json({error:error.code});
-          else if(error instanceof URIError)response.status(404).json({error:"ORDER_NOT_FOUND"});
-          else response.status(503).json({error:"SIMULATION_UNAVAILABLE"});
-        }
-        return;
-      }
-      if (simulatedPaymentPath) {
-        if (request.method !== "POST") { response.status(405).set("Allow","POST").json({error:"METHOD_NOT_ALLOWED"}); return; }
-        try {
-          if (Object.keys(request.query).length || request.body && Object.keys(request.body).length)
-            throw new OrderHttpError("INVALID_REQUEST",400);
-          const app=dependencies.app(runtime),uid=await verifyBuyerToken(getAuth(app),request.get("authorization"));
-          response.status(200).json(await new SimulatedPaymentService(getFirestore(app))
-            .pay(uid,decodeURIComponent(simulatedPaymentPath[1])));
-        } catch(error) {
-          if(error instanceof AuthenticationRequired)response.status(401).json({error:"AUTHENTICATION_REQUIRED"});
-          else if(error instanceof OrderHttpError)response.status(error.status).json({error:error.code});
-          else if(error instanceof URIError)response.status(404).json({error:"ORDER_NOT_FOUND"});
-          else response.status(503).json({error:"SIMULATED_PAYMENT_UNAVAILABLE"});
-        }
-        return;
-      }
       if (cancelPath) {
         if (request.method !== "POST") { response.status(405).set("Allow","POST").json({error:"METHOD_NOT_ALLOWED"}); return; }
         try {

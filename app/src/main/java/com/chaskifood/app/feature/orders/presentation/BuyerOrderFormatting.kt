@@ -38,7 +38,7 @@ private val StoppedText = Color(0xFFB71C1C)
 internal fun buyerPaymentText(status: String, paymentStatus: OrderPaymentStatus, source: BuyerPaymentSource? = null,
     inReview: Boolean = false, deliveryOutcome: String? = null, incomplete: Boolean = false): String = when {
     paymentStatus == OrderPaymentStatus.PAID && source == BuyerPaymentSource.RIDER -> "Pago registrado contra entrega"
-    paymentStatus == OrderPaymentStatus.PAID -> "Efectivo registrado · simulación"
+    paymentStatus == OrderPaymentStatus.PAID -> "Pago registrado"
     status == "COMPLETED" && inReview -> "Pago en revisión"
     status == "COMPLETED" && incomplete -> "Pago incompleto · saldo pendiente"
     status == "COMPLETED" && deliveryOutcome == "UNSUCCESSFUL" -> "Sin cobro: la entrega no se completó"

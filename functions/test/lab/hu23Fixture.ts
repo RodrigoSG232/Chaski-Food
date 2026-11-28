@@ -15,13 +15,16 @@ export function hu23Order(orderId: string, buyerUid: string, now = Date.now()) {
     items: [{ productId: "lab-product-one", categoryId: "lab-category-main", name: "Plato de prueba",
       quantity: 1, unitPriceMinor: 1000, lineTotalMinor: 1000 }],
     subtotalMinor: 1000, deliveryFeeMinor: 300, tipMinor: 0, totalMinor: 1300, currency: "PEN",
-    paymentMethod: "CASH_ON_DELIVERY", paymentStatus: "PAID", paymentSimulation: true, pickupCode: "0042",
+    paymentMethod: "CASH_ON_DELIVERY", paymentStatus: "PENDING", pickupCode: "0042",
     estimatedPreparationMinutes: 20, estimatedReadyAt: Timestamp.fromMillis(now + 1_200_000) };
 }
 
-/** E4: COMPLETED_* must carry `collection` (null for legacy prepaid and failed deliveries). */
+/** E4: COMPLETED_* must carry `collection` (cash object on success, null on failed deliveries). */
 export function hu23Event(orderId: string, type: string, sequence: number, version = 1,
-  collection: null | { method: string; amountMinor: number; currency: string } = null) {
+  declared?: null | { method: string; amountMinor: number; currency: string }) {
+  // Default: a successful cash delivery collects the fixture total (1300); a failed one declares nothing.
+  const collection = declared !== undefined ? declared
+    : type === "COMPLETED_SUCCESSFULLY" ? { method: "CASH", amountMinor: 1300, currency: "PEN" } : null;
   const status: Record<string, string> = { ASSIGNMENT_ACCEPTED: "ACCEPTED", ASSIGNMENT_RELEASED: "SEARCHING_RIDER",
     ARRIVED_AT_MERCHANT: "AT_MERCHANT", PICKED_UP: "ON_THE_WAY", ARRIVED_AT_CUSTOMER: "AT_CUSTOMER",
     COMPLETED_SUCCESSFULLY: "COMPLETED", COMPLETED_UNSUCCESSFULLY: "COMPLETED" };

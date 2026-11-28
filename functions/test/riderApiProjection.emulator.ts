@@ -25,10 +25,10 @@ function assertClean(value: unknown, extra: string[] = []) {
   const json = JSON.stringify(value);
   for (const secret of [...forbidden, ...extra]) assert.equal(json.includes(secret), false, secret);
 }
-async function seed(n: number, cash = false) {
+/** Every seeded order is cash on delivery still to be collected (the only payment situation a new order can have). */
+async function seed(n: number, _cash = true) {
   const id = createHash("sha256").update(prefix + n).digest("hex"), buyer = prefix + "-PRIVATE-BUYER";
-  const { paymentSimulation, ...legacy } = hu23Order(id, buyer);
-  const order = cash ? { ...legacy, paymentStatus: "PENDING" } : { ...legacy, paymentSimulation };
+  const order = hu23Order(id, buyer);
   await db.doc("food_orders/" + id).set({ ...order, readyAt: Timestamp.fromMillis(Date.now() - 60_000) });
   return { id, buyer };
 }
@@ -50,7 +50,7 @@ test("E1.1: detail gives the code only while a current assignment exists, with n
   const { id, buyer } = await seed(2);
   const before = await call("orders/" + id);
   assert.equal(before.status, 200); assert.equal(before.body.order.pickupCode, null);
-  assert.deepEqual(before.body.order.payment, { method: "CASH_ON_DELIVERY", status: "PAID", amountToCollectMinor: 0, currency: "PEN" });
+  assert.deepEqual(before.body.order.payment, { method: "CASH_ON_DELIVERY", status: "PENDING", amountToCollectMinor: 1300, currency: "PEN" });
   assert.match(before.body.order.readyAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
   assert.equal(before.body.order.dispatch.updatedAt, null);
 
@@ -138,13 +138,13 @@ test("E1.2: unsupported payment combinations stay invisible and cannot be operat
 const year2000 = Date.UTC(2000, 0, 1) / 1000, year2001 = Date.UTC(2001, 0, 1) / 1000;
 type Seeded = { id: string; ready: Timestamp | null; eligible: boolean };
 async function seedSet(tag: string): Promise<Seeded[]> {
-  const rows: Seeded[] = [], add = (ready: Timestamp | null, kind: "cash" | "legacy" | "paidNoSim" | "assigned") => {
+  const rows: Seeded[] = [], add = (ready: Timestamp | null, kind: "cash" | "paidSim" | "paidNoSim" | "assigned") => {
     const id = createHash("sha256").update(prefix + tag + rows.length).digest("hex");
-    rows.push({ id, ready, eligible: ready !== null && (kind === "cash" || kind === "legacy") }); return { id, kind, ready };
+    rows.push({ id, ready, eligible: ready !== null && kind === "cash" }); return { id, kind, ready };
   };
   const plan: { id: string; kind: string; ready: Timestamp | null }[] = [];
   for (let i = 0; i < 210; i++) plan.push(add(new Timestamp(year2000 + i, 0), "paidNoSim"));         // > 200 non-eligible first
-  for (let i = 0; i < 60; i++) plan.push(add(new Timestamp(year2001 + Math.floor(i / 2), 0), i % 10 === 0 ? "legacy" : "cash"));
+  for (let i = 0; i < 60; i++) plan.push(add(new Timestamp(year2001 + Math.floor(i / 2), 0), i % 10 === 0 ? "paidSim" : "cash"));        // old simulated prepayment: no longer eligible
   for (let i = 0; i < 5; i++) plan.push(add(new Timestamp(year2001 + 100, 0), "cash"));             // identical readyAt
   for (let i = 1; i <= 3; i++) plan.push(add(new Timestamp(year2001 + 101, 500_000_000 + i * 1000), "cash")); // same millisecond
   for (let i = 0; i < 20; i++) plan.push(add(new Timestamp(year2001 + 5 + i, 0), i % 2 ? "paidNoSim" : "assigned"));
@@ -152,8 +152,8 @@ async function seedSet(tag: string): Promise<Seeded[]> {
   for (let start = 0; start < plan.length; start += 400) {
     const batch = db.batch();
     for (const row of plan.slice(start, start + 400)) {
-      const { paymentSimulation, ...legacy } = hu23Order(row.id, prefix + "-PRIVATE-BUYER");
-      const payment = row.kind === "legacy" ? { paymentSimulation } : row.kind === "paidNoSim" ? {} : { paymentStatus: "PENDING" };
+      const legacy = hu23Order(row.id, prefix + "-PRIVATE-BUYER");
+      const payment = row.kind === "paidSim" ? { paymentStatus: "PAID", paymentSimulation: true } : row.kind === "paidNoSim" ? { paymentStatus: "PAID" } : {};
       const extra = row.kind === "assigned" ? { riderIntegration: { lastEventSequence: 1, lastAssignmentVersion: 1, status: "ACCEPTED",
         assignment: { id: "x", version: 1 }, rider: null, deliveryOutcome: null, reason: null, updatedAt: Timestamp.now() } } : {};
       batch.set(db.doc("food_orders/" + row.id), { ...legacy, ...payment, ...extra, ...(row.ready ? { readyAt: row.ready } : {}) });
@@ -272,7 +272,7 @@ test("E4: a failed delivery records no collection; declaring money on a failure 
 test("E4: invalid or missing collections are rejected without consuming the sequence", async () => {
   const { id } = await delivering(34);
   const base = hu23Event(id, "COMPLETED_SUCCESSFULLY", 4, 1, cash(1300));
-  for (const body of [hu23Event(id, "COMPLETED_SUCCESSFULLY", 4), { ...base, collection: cash(0) }, { ...base, collection: { ...cash(1300), method: "CARD" } },
+  for (const body of [hu23Event(id, "COMPLETED_SUCCESSFULLY", 4, 1, null), { ...base, collection: cash(0) }, { ...base, collection: { ...cash(1300), method: "CARD" } },
     { ...base, collection: { ...cash(1300), currency: "USD" } }, { ...hu23Event(id, "ARRIVED_AT_CUSTOMER", 4), collection: null }]) {
     assert.equal((await sendEvent(body)).status, 422, JSON.stringify(body.collection));
   }
@@ -288,18 +288,6 @@ test("E4: concurrent terminal events finish the order once and record one collec
   assert.equal((await db.collection("food_orders/" + id + "/rider_events").where("eventSequence", "==", 4).get()).size, 1);
   assert.ok((await db.collection("food_orders/" + id + "/payment_history").get()).size <= 1);
 });
-test("E4: legacy prepaid orders finish with collection null and reject a declared collection", async () => {
-  const { id } = await seed(36);
-  assert.equal((await sendEvent(hu23Event(id, "ASSIGNMENT_ACCEPTED", 1))).status, 200);
-  await db.doc("food_orders/" + id).update(hu23Verification());
-  assert.equal((await sendEvent(hu23Event(id, "PICKED_UP", 2))).status, 200);
-  assert.equal((await sendEvent(hu23Event(id, "COMPLETED_SUCCESSFULLY", 3, 1, cash(1300)))).status, 422);
-  const done = await sendEvent(hu23Event(id, "COMPLETED_SUCCESSFULLY", 3));
-  assert.equal(done.status, 200); assert.equal(done.body.collectionStatus, null);
-  const order = (await db.doc("food_orders/" + id).get()).data()!;
-  assert.equal(order.paymentStatus, "PAID"); assert.equal(order.paymentSimulation, true); assert.equal(order.paymentCollection, undefined);
-});
-
 // ---- E5.3: pilot scope (service level, same Firestore emulator; the HTTP suite runs with CHASKI_RIDER_ACTIVATION=general)
 const svc = (activation: RiderActivation) => new RiderIntegrationService(db, Date.now, activation);
 const ev = (body: unknown) => [parseRiderEvent(body), body] as const;

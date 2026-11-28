@@ -32,14 +32,11 @@ export class OrderReadyService {
           readyAtEpochMillis: order.readyAt.toMillis() };
       }
       if (!orderCanBeMarkedReady(order.status)) throw new OrderHttpError("ORDER_STATE_CHANGED", 409);
-      const legacyPaid=order.paymentStatus==="PAID"&&order.paymentSimulation===true&&
-        typeof order.pickupCode==="string"&&/^[0-9]{4}$/.test(order.pickupCode);
-      if(order.paymentMethod!=="CASH_ON_DELIVERY" ||
-          !(legacyPaid || (order.paymentStatus==="PENDING"&&order.pickupCode==null)))
+      if(order.paymentMethod!=="CASH_ON_DELIVERY" || order.paymentStatus!=="PENDING" || order.pickupCode!=null)
         throw new OrderHttpError("ORDER_STATE_CHANGED",409);
       const previous = order.updatedAt instanceof Timestamp ? order.updatedAt.toMillis() : 0;
       const at = Timestamp.fromMillis(Math.max(this.now(), previous + 1));
-      const code = legacyPaid ? order.pickupCode : this.nextCode().toString().padStart(4,"0");
+      const code = this.nextCode().toString().padStart(4,"0");
       if(!/^[0-9]{4}$/.test(code))throw new OrderHttpError("READY_UPDATE_UNAVAILABLE",503,true);
       tx.update(orderRef, { status: "READY_FOR_PICKUP", readyAt: at,
         readyByUid: actor.uid, pickupCode:code, updatedAt: at });
