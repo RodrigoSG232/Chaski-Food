@@ -57,6 +57,7 @@ class FirebaseAvailableStoresRepository @Inject constructor(
             id = selectedAddress.id,
             label = selectedAddress.label,
             addressText = selectedAddress.addressText,
+            version = selectedAddress.updatedAtEpochMillis,
         )
 
         return combine(observeStoreCandidates(), minuteTicker()) { result, _ ->

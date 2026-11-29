@@ -6,6 +6,8 @@ data class SelectedDeliveryAddress(
     val id: String,
     val label: String,
     val addressText: String,
+    /** HU30: server version (updatedAt) of the address; a cached offer of another version is never reused. */
+    val version: Long = 0L,
 )
 
 sealed interface AvailableStoresState {
