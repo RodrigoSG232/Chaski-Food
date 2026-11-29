@@ -103,4 +103,33 @@ class DeviceRegistrarTest {
         assertEquals(RegistrationOutcome.FAILED, registrar(api, sessions) { error("FCM unavailable") }.register(a))
         assertEquals(RegistrationOutcome.SESSION_CHANGED, registrar(api, sessions).register(CartSession(null, 1)))
     }
+
+    // ---- D-D3 (HU31): pending revocation of the previous account's FCM token vs. a new session's registration ----
+    private class PushToken {
+        var current = "token-old"; val deleted = mutableListOf<String>(); var failDelete = false
+        suspend fun delete() { if (failDelete) error("offline"); deleted += current; current = "token-new-${deleted.size}" }
+    }
+
+    @Test fun pendingRevocationCompletesBeforeTheNewSessionReadsItsTokenAndTheOldWorkerThenFindsNothing() = runTest {
+        val api = Api(); val sessions = Sessions(b); val push = PushToken(); var pending = true
+        val registrar = DeviceRegistrar(api, sessions, Tokens(sessions), "installation", { ++version }, { push.current },
+            beforeRegistration = { if (pending) { push.delete(); pending = false }; true })
+        assertEquals(RegistrationOutcome.REGISTERED, registrar.register(b))
+        assertEquals(listOf("token-old"), push.deleted) // only the previous account's token was invalidated
+        assertTrue(api.calls.single().contains(":token-new-1:"))
+        // The old TokenRevocationWorker runs late: nothing pending, the new session's token is untouched.
+        assertNull(registrar.revokeIfPending({ pending }, { push.delete() }, { pending = false }))
+        assertEquals(listOf("token-old"), push.deleted)
+    }
+
+    @Test fun offlineRevocationFailureKeepsItPendingAndBlocksRegistrationUntilItSucceeds() = runTest {
+        val api = Api(); val sessions = Sessions(b); val push = PushToken().apply { failDelete = true }; var pending = true
+        val registrar = DeviceRegistrar(api, sessions, Tokens(sessions), "installation", { ++version }, { push.current },
+            beforeRegistration = { if (!pending) true else try { push.delete(); pending = false; true } catch (_: Exception) { false } })
+        assertEquals(RegistrationOutcome.FAILED, registrar.register(b)); assertTrue(api.calls.isEmpty()); assertTrue(pending)
+        assertEquals(false, registrar.revokeIfPending({ pending }, { push.delete() }, { pending = false })) // worker retries
+        push.failDelete = false
+        assertEquals(true, registrar.revokeIfPending({ pending }, { push.delete() }, { pending = false }))
+        assertEquals(RegistrationOutcome.REGISTERED, registrar.register(b)); assertEquals(1, push.deleted.size)
+    }
 }
