@@ -3,6 +3,8 @@ package com.chaskifood.app.feature.rating.presentation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -123,12 +125,16 @@ private fun RegisteredRating(rating: SubmittedRating) {
 private fun Stars(label: String, value: Int, onChange: ((Int) -> Unit)?) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             (1..5).forEach { i ->
-                Icon(if (i <= value) Icons.Filled.Star else Icons.Filled.StarBorder, contentDescription = null,
-                    tint = Color(0xFFF5A623), modifier = Modifier.size(36.dp)
-                        .semantics { contentDescription = "$label: $i de 5" }
-                        .let { m -> if (onChange != null) m.clickable { onChange(i) } else m })
+                // Accesibilidad: área táctil de 48 dp y rol de opción seleccionable (la valoración no se puede editar).
+                Box(contentAlignment = androidx.compose.ui.Alignment.Center, modifier = Modifier.size(48.dp)
+                    .semantics { contentDescription = "$label: $i de 5" }
+                    .let { m -> if (onChange != null) m.selectable(selected = i == value,
+                        role = androidx.compose.ui.semantics.Role.RadioButton) { onChange(i) } else m }) {
+                    Icon(if (i <= value) Icons.Filled.Star else Icons.Filled.StarBorder, contentDescription = null,
+                        tint = Color(0xFFF5A623), modifier = Modifier.size(36.dp))
+                }
             }
         }
     }
@@ -136,6 +142,6 @@ private fun Stars(label: String, value: Int, onChange: ((Int) -> Unit)?) {
 
 @Composable
 private fun Notice(text: String, warning: Boolean) {
-    Text(text, modifier = Modifier.fillMaxWidth().background(if (warning) Color(0xFFFFF4E5) else Color(0xFFE8F1FD), RoundedCornerShape(8.dp))
-        .padding(12.dp), color = if (warning) Color(0xFF5D3200) else Color(0xFF0B3D91))
+    Text(text, modifier = Modifier.fillMaxWidth().background(if (warning) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(8.dp))
+        .padding(12.dp), color = if (warning) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer)
 }

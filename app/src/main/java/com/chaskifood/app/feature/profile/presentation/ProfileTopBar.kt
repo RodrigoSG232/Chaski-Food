@@ -14,7 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -31,7 +31,7 @@ internal fun ProfileTopBar(
         modifier = modifier
             .fillMaxWidth()
             .height(80.dp)
-            .background(Color.White),
+            .background(MaterialTheme.colorScheme.surface),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) {
@@ -39,7 +39,7 @@ internal fun ProfileTopBar(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Regresar",
-                    tint = Color(0xFF0D0D0D),
+                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
         } else {
@@ -51,7 +51,7 @@ internal fun ProfileTopBar(
             lineHeight = 31.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.5.sp,
-            color = Color(0xFF0D0D0D),
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
             textAlign = TextAlign.Start,
         )
@@ -60,7 +60,7 @@ internal fun ProfileTopBar(
                 Icon(
                     imageVector = Icons.Filled.MoreVert,
                     contentDescription = "Más",
-                    tint = Color(0xFF0D0D0D),
+                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
         } else {

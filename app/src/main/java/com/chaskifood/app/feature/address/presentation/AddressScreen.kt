@@ -568,3 +568,17 @@ private fun BusyIndicator() {
         Text(stringResource(R.string.address_working))
     }
 }
+
+// EN02: AddressScreen ya es sin estado; se previsualiza con una libreta ficticia (sin Firebase ni ubicación real).
+@androidx.compose.ui.tooling.preview.Preview(name = "Direcciones — lista", showBackground = true, widthDp = 360)
+@Composable
+private fun AddressScreenPreview() = com.chaskifood.app.ui.theme.ChaskiTheme {
+    val home = com.chaskifood.app.feature.address.domain.model.Address("demo-casa", "Casa", "Av. Ficticia 123, Lima (ejemplo)",
+        AddressCoordinates(-12.05, -77.04), "Frente al parque de ejemplo", "", 0L, 0L)
+    val office = com.chaskifood.app.feature.address.domain.model.Address("demo-oficina", "Oficina", "Jr. Ejemplo 456, Lima (ejemplo)",
+        AddressCoordinates(-12.06, -77.03), "", "Tocar el timbre", 0L, 0L)
+    AddressScreen(
+        state = AddressUiState(source = AddressBookState.Ready(AddressBook("demo-uid", listOf(home, office), "demo-casa", "demo-casa"))),
+        onAction = {}, onSignIn = {},
+    )
+}

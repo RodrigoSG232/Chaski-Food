@@ -18,7 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.tooling.preview.Preview
@@ -385,8 +384,8 @@ private fun OrderSentPanel(orderId: String, status: String, storeName: String, t
         verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingLg)) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingSm)) {
-            Box(Modifier.size(64.dp).clip(CircleShape).background(OrderSentBg), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Check, contentDescription = null, tint = OrderSentFg, modifier = Modifier.size(32.dp))
+            Box(Modifier.size(64.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(32.dp))
             }
             Text("Recibimos tu pedido", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text("El local revisará tu pedido. Puedes consultar su estado cuando quieras.", textAlign = TextAlign.Center,
@@ -416,8 +415,6 @@ private fun ReceiptRow(label: String, value: String, bold: Boolean = false) {
     }
 }
 
-private val OrderSentBg = Color(0xFFE8F5E9)
-private val OrderSentFg = Color(0xFF1B5E20)
 
 @Preview(name = "Checkout · Pedido enviado", showBackground = true, widthDp = 360, heightDp = 640)
 @Composable

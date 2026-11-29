@@ -424,3 +424,35 @@ fun AuthTermsFooter(modifier: Modifier = Modifier) {
             .padding(horizontal = 25.dp),
     )
 }
+
+// EN02: LoginScreen/SignInScreen/RegisterScreen/SignUpScreen dependen de su ViewModel (Hilt) y no tienen un
+// contenido sin estado; se previsualizan sus piezas reales con datos ficticios, sin cambiar la lógica.
+@androidx.compose.ui.tooling.preview.Preview(name = "Auth — inicio de sesión", showBackground = true, widthDp = 360)
+@Composable
+private fun AuthSignInPiecesPreview() = com.chaskifood.app.ui.theme.ChaskiTheme {
+    AuthBackground(signIn = true, content = {
+        Column(Modifier.padding(ChaskiDimens.SpacingLg), verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingLg)) {
+            AuthTitleBanner(title = "Iniciar sesión", text = "¿No tienes cuenta?", linkText = "Regístrate")
+            AuthTextField(value = "ana@ejemplo.com", onValueChange = {}, label = "Correo electrónico")
+            AuthTextField(value = "secreto1", onValueChange = {}, label = "Contraseña",
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                trailingIcon = { AuthPasswordVisibilityButton(visible = false, onClick = {}) })
+            AuthSubmitButton(text = "INICIAR SESIÓN", onClick = {})
+            SocialAuthRow(onGoogle = {})
+        }
+    })
+}
+
+@androidx.compose.ui.tooling.preview.Preview(name = "Auth — registro", showBackground = true, widthDp = 360)
+@Composable
+private fun AuthSignUpPiecesPreview() = com.chaskifood.app.ui.theme.ChaskiTheme {
+    AuthBackground(content = {
+        Column(Modifier.padding(ChaskiDimens.SpacingLg), verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingLg)) {
+            AuthAppBar(onBackClick = {})
+            AuthTitleBanner(title = "Crear cuenta", text = "¿Ya tienes cuenta?", linkText = "Inicia sesión")
+            AuthTextField(value = "Ana Ejemplo", onValueChange = {}, label = "Nombre completo")
+            AuthTextField(value = "ana@ejemplo.com", onValueChange = {}, label = "Correo electrónico")
+            AuthSubmitButton(text = "REGISTRARME", onClick = {})
+        }
+    })
+}
