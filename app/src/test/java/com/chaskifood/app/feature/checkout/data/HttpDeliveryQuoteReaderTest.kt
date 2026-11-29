@@ -3,9 +3,11 @@ package com.chaskifood.app.feature.checkout.data
 import com.chaskifood.app.feature.checkout.data.remote.DeliveryQuoteApi
 import com.chaskifood.app.feature.checkout.data.remote.DeliveryQuoteRequest
 import com.chaskifood.app.feature.checkout.data.remote.DeliveryQuoteResponse
+import com.chaskifood.app.feature.checkout.data.remote.QuoteBuyerResponse
 import com.chaskifood.app.feature.checkout.data.remote.QuoteLocationResponse
 import com.chaskifood.app.feature.checkout.domain.DeliveryQuoteFailure
 import com.chaskifood.app.feature.checkout.domain.DeliveryQuoteResult
+import com.chaskifood.app.feature.checkout.domain.QuotedBuyerContact
 import java.net.ServerSocket
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -35,7 +37,8 @@ class HttpDeliveryQuoteReaderTest {
     private val json = Json { ignoreUnknownKeys = true }
     private fun valid() = DeliveryQuoteResponse(1_918.8, 380, "PEN", "lima-driving-car-v1",
         "2026-10-26T12:00:00.000Z", "2026-10-26T12:05:00.000Z",
-        QuoteLocationResponse(-12.04596, -77.03054), QuoteLocationResponse(-12.0515, -77.0345), "quote-fixture")
+        QuoteLocationResponse(-12.04596, -77.03054), QuoteLocationResponse(-12.0515, -77.0345), "quote-fixture",
+        QuoteBuyerResponse("Cliente ficticio", "+51900000001"))
 
     private fun api(block: suspend (DeliveryQuoteRequest, String) -> Response<DeliveryQuoteResponse>) =
         object : DeliveryQuoteApi {
@@ -61,6 +64,15 @@ class HttpDeliveryQuoteReaderTest {
         assertEquals(300_000L, quote.expiresAtEpochMillis - quote.quotedAtEpochMillis)
         assertEquals(-12.04596, quote.storeLocation.latitude, 0.0)
         assertEquals(-77.0345, quote.deliveryLocation.longitude, 0.0)
+    }
+
+    @Test fun `HU03 contacto del perfil se conserva y un telefono no normalizado invalida la respuesta`() = runTest {
+        val ok = reader(api { _, _ -> Response.success(valid()) }).quote() as DeliveryQuoteResult.Quoted
+        assertEquals(QuotedBuyerContact("Cliente ficticio", "+51900000001"), ok.buyer)
+        val absent = reader(api { _, _ -> Response.success(valid().copy(buyer = QuoteBuyerResponse(null, null))) }).quote()
+        assertEquals(QuotedBuyerContact(null, null), (absent as DeliveryQuoteResult.Quoted).buyer)
+        for (phone in listOf("987654321", "+51187654321", "")) assertEquals(failure(DeliveryQuoteFailure.MALFORMED_RESPONSE),
+            reader(api { _, _ -> Response.success(valid().copy(buyer = QuoteBuyerResponse(null, phone))) }).quote())
     }
 
     @Test fun `respuesta monetaria o temporal incorrecta no produce cotizacion`() = runTest {
@@ -153,7 +165,7 @@ class HttpDeliveryQuoteReaderTest {
                     var read = 0
                     while (read < length) read += input.read(body, read, length - read)
                     assertEquals("{\"storeId\":\"store\",\"addressId\":\"address\"}", String(body))
-                    val payload = """{"quoteId":"quote-fixture","distanceMeters":1918.8,"deliveryFeeMinor":380,"currency":"PEN","tariffVersion":"lima-driving-car-v1","quotedAt":"2026-10-26T12:00:00.000Z","expiresAt":"2026-10-26T12:05:00.000Z","storeLocation":{"latitude":-12.04596,"longitude":-77.03054},"deliveryLocation":{"latitude":-12.0515,"longitude":-77.0345}}"""
+                    val payload = """{"quoteId":"quote-fixture","distanceMeters":1918.8,"deliveryFeeMinor":380,"currency":"PEN","tariffVersion":"lima-driving-car-v1","quotedAt":"2026-10-26T12:00:00.000Z","expiresAt":"2026-10-26T12:05:00.000Z","storeLocation":{"latitude":-12.04596,"longitude":-77.03054},"deliveryLocation":{"latitude":-12.0515,"longitude":-77.0345},"buyer":{"displayName":null,"phone":null}}"""
                     socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" +
                         "Content-Length: ${payload.toByteArray().size}\r\nConnection: close\r\n\r\n$payload").toByteArray())
                 }

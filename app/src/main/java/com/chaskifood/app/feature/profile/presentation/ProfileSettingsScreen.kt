@@ -72,7 +72,16 @@ fun ProfileSettingsScreen(
     var name by rememberSaveable { mutableStateOf("") }
     var draftUserId by rememberSaveable { mutableStateOf<String?>(null) }
     var email by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
+    var phone by rememberSaveable { mutableStateOf("") }
+    var phoneDraftLoaded by rememberSaveable { mutableStateOf(false) }
+    val contactPhone by viewModel.contactPhone.collectAsState()
+    LaunchedEffect(Unit) { viewModel.loadContactPhone() }
+    LaunchedEffect(contactPhone) {
+        if (contactPhone.loaded && !phoneDraftLoaded) {
+            phone = com.chaskifood.app.feature.profile.domain.ContactPhone.display(contactPhone.stored)
+            phoneDraftLoaded = true
+        }
+    }
 
     LaunchedEffect(currentUser) {
         currentUser?.let { user ->
@@ -82,9 +91,6 @@ fun ProfileSettingsScreen(
             }
             if (!user.email.isNullOrBlank()) {
                 email = user.email
-            }
-            if (!user.phoneNumber.isNullOrBlank()) {
-                phone = user.phoneNumber
             }
         }
     }
@@ -124,13 +130,20 @@ fun ProfileSettingsScreen(
                 readOnly = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             )
+            // HU03: teléfono de contacto (no credencial, sin SMS). Editable solo tras leer el valor guardado.
             ProfileField(
-                label = "Número de teléfono (Verificado)",
+                label = "Teléfono de contacto",
                 value = phone,
-                onValueChange = {},
-                placeholder = "+51 999 999 999",
-                readOnly = true,
+                onValueChange = { phone = it.take(20) },
+                placeholder = if (contactPhone.loaded) "987 654 321" else "Cargando…",
+                readOnly = !contactPhone.loaded,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            )
+            Text(
+                text = contactPhone.loadError
+                    ?: "Celular peruano de 9 dígitos. Solo se usa para contactarte; no cambia tu forma de iniciar sesión ni tus pedidos anteriores.",
+                color = if (contactPhone.loadError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
             )
 
             if (uiState is UiState.Error) {
@@ -153,7 +166,7 @@ fun ProfileSettingsScreen(
                         .clip(RoundedCornerShape(8.dp))
                         .background(ChaskiPrimary)
                         .clickable {
-                            authorize { viewModel.updateProfile(name, onSuccess = onSave) }
+                            authorize { viewModel.updateProfile(name, phone.takeIf { contactPhone.loaded }, onSuccess = onSave) }
                         }
                         .padding(vertical = ChaskiDimens.SpacingLg, horizontal = 48.dp),
                     horizontalArrangement = Arrangement.Center,
@@ -173,8 +186,9 @@ fun ProfileSettingsScreen(
                     .fillMaxWidth()
                     .padding(bottom = ChaskiDimens.SpacingXl)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFFD32F2F))
-                    .clickable {
+                    .background(MaterialTheme.colorScheme.error)
+                    // Accesibilidad: TalkBack lo anuncia como botón.
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) {
                         viewModel.checkBeforeSignOut(warn = { unsentRatings = it }) {
                             viewModel.signOut { protected ->
                                 ProfileViewModel.warnIfUnprotected(context, protected)
@@ -190,7 +204,7 @@ fun ProfileSettingsScreen(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.84.sp,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onError,
                 )
             }
         }
@@ -213,13 +227,13 @@ private fun ProfileField(
             fontSize = 16.sp,
             fontWeight = FontWeight.Medium,
             letterSpacing = 0.5.sp,
-            color = Color(0xFF424242),
+            color = MaterialTheme.colorScheme.onSurface,
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
-                .background(if (readOnly) Color(0xFFE0E0E0) else Color(0xFFEEEEEE))
+                .background(if (readOnly) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerHigh)
                 .padding(horizontal = ChaskiDimens.SpacingLg, vertical = 14.dp),
         ) {
             if (value.isEmpty()) {
@@ -228,7 +242,7 @@ private fun ProfileField(
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 0.5.sp,
-                    color = Color(0xFF616161),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             BasicTextField(
@@ -236,12 +250,12 @@ private fun ProfileField(
                 onValueChange = if (readOnly) { {} } else onValueChange,
                 readOnly = readOnly,
                 singleLine = true,
-                cursorBrush = SolidColor(Color(0xFF616161)),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 textStyle = TextStyle(
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 0.5.sp,
-                    color = if (readOnly) Color(0xFF757575) else Color(0xFF212121),
+                    color = if (readOnly) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 ),
                 keyboardOptions = keyboardOptions,
                 visualTransformation = if (password) {

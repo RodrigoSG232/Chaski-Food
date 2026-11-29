@@ -46,7 +46,7 @@ async function fixture(options:{pending?:boolean;unverified?:boolean;noManager?:
     reference:"Puerta pública",instructions:"Llamar al llegar",createdAt:time,updatedAt:time});
   await db.doc(`categories/${category}`).set({businessId:owner.uid,name:"Categoría",isActive:true});
   await db.doc(`products/${product}`).set({businessId:owner.uid,categoryId:category,name:"Plato ficticio",price:9999,isActive:true});
-  await db.doc(`store_product_configs/${store}_${product}`).set({businessId:owner.uid,storeId:store,productId:product,price:10,availability:"AVAILABLE",updatedAt:time,updatedBy:owner.uid});
+  await db.doc(`store_product_configs/${store}_${product}`).set({businessId:owner.uid,storeId:store,productId:product,price:10,availability:"AVAILABLE",updatedAt:time});
   await prepareActor(owner);if(!options.implicitBuyer)await prepareActor(buyer);const managerRevision=await prepareActor(manager);
   if(!options.noManager)await access.execute(owner,{action:"ASSIGN",operationId:`op-${++n}`,expectedRevision:managerRevision,businessId:owner.uid,email:manager.email,
     storeIds:[store],fullName:"Responsable ficticio",phone:"000"});
@@ -70,10 +70,42 @@ function bodyFor(intent:OrderIntent):Record<string,any> {
   delete expected.delivery.addressId;delete expected.deliveryQuote.quoteId;
   return {contractVersion:1,intentId:intent.intentId,storeId,addressId,quoteId,paymentMethod,expected};
 }
+/** Transport resets observed (and retried) during this run; logged so a retry never hides a failure. */
+const transportResets:string[]=[];
+const MAX_RESET_RETRIES=2;
+function isConnectionReset(error:unknown):boolean {
+  const cause=(error as {cause?:{code?:string}}|undefined)?.cause;
+  return error instanceof TypeError && cause?.code==="ECONNRESET";
+}
+/**
+ * Only a transport-level ECONNRESET (no HTTP response received) is retried, at most twice, re-sending the
+ * byte-identical body (same intentId), so the server-side idempotency is what is exercised. HTTP errors,
+ * timeouts and any other failure propagate unchanged.
+ */
 async function http(token:string,path:string,body?:unknown) {
-  const response=await fetch(`${base}${path}`,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json",...(token?{Authorization:`Bearer ${token}`}:{})},
-    body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
-  return {status:response.status,body:await response.json() as Record<string,any>};
+  const payload=body===undefined?undefined:JSON.stringify(body);
+  for(let attempt=0;;attempt++){
+    try {
+      const response=await fetch(`${base}${path}`,{method:payload===undefined?"GET":"POST",headers:{"Content-Type":"application/json",...(token?{Authorization:`Bearer ${token}`}:{})},
+        body:payload,signal:AbortSignal.timeout(30000)});
+      return {status:response.status,body:await response.json() as Record<string,any>,resets:attempt};
+    } catch(error) {
+      if(!isConnectionReset(error)||attempt>=MAX_RESET_RETRIES)throw error;
+      const note=`ECONNRESET on ${payload===undefined?"GET":"POST"} ${path} (attempt ${attempt+1}); retrying same body`;
+      transportResets.push(note);console.warn(`[orderHttp] ${note}`);
+    }
+  }
+}
+/** Waits for newOrderNotifier to leave PENDING/PROCESSING/RETRY and returns the terminal event. */
+async function terminalOrderEvent(orderId:string,timeoutMs=20000):Promise<Record<string,any>> {
+  const ref=db.doc(`order_events/${orderEventIdFor(orderId)}`),deadline=Date.now()+timeoutMs;
+  let last:Record<string,any>|undefined;
+  while(Date.now()<deadline){
+    last=(await ref.get()).data();
+    if(last && ["SENT","NO_RECIPIENTS","FAILED_PERMANENT","EXHAUSTED"].includes(last.status))return last;
+    await new Promise(resolve=>setTimeout(resolve,250));
+  }
+  assert.fail(`newOrderNotifier did not reach a terminal state: ${JSON.stringify(last?{status:last.status,attemptCount:last.attemptCount,lastError:last.lastError}:null)}`);
 }
 async function absentRecords(f:Awaited<ReturnType<typeof fixture>>) {
   const id=orderIdFor(f.buyer.uid,f.intent.intentId);
@@ -82,7 +114,10 @@ async function absentRecords(f:Awaited<ReturnType<typeof fixture>>) {
   assert.equal((await db.doc(`order_events/${orderEventIdFor(id)}`).get()).exists,false);
 }
 before(async()=>{admin=await account(true,true);});
-after(async()=>{await db.terminate();await deleteApp(app);});
+after(async()=>{
+  if(transportResets.length)console.warn(`[orderHttp] transport resets retried: ${JSON.stringify(transportResets)}`);
+  await db.terminate();await deleteApp(app);
+});
 
 test("HTTP normal creates exactly four coherent records with effective store price and optional contact",async()=>{
   const f=await fixture(),r=await http(f.buyer.token,"/orders",bodyFor(f.intent));
@@ -94,8 +129,11 @@ test("HTTP normal creates exactly four coherent records with effective store pri
   assert.equal(order.pickupSnapshot.addressText,"Plaza pública Lima");assert.equal(order.dropoffSnapshot.instructions,"Llamar al llegar");
   assert.equal((await db.doc(`order_attempts/${f.buyer.uid}/intents/${f.intent.intentId}`).get()).get("orderId"),id);
   assert.equal((await db.doc(`food_orders/${id}/status_history/initial`).get()).get("toStatus"),"PENDING_CONFIRMATION");
-  const event=(await db.doc(`order_events/${orderEventIdFor(id)}`).get()).data()!;
-  assert.equal(event.status,"PENDING");assert.equal(event.type,"NEW_ORDER");assert.equal(event.attemptCount,0);
+  // The event is born PENDING/attemptCount 0 inside the order transaction (orderService); the Functions emulator
+  // then runs newOrderNotifier, so the stable observation is its terminal state after exactly one attempt.
+  const event=await terminalOrderEvent(id);
+  assert.equal(event.type,"NEW_ORDER");assert.ok(["SENT","NO_RECIPIENTS"].includes(event.status),JSON.stringify({status:event.status,lastError:event.lastError}));
+  assert.equal(event.attemptCount,1);
   assert.ok(!("phone" in event)&&!("dropoffSnapshot" in event));assert.ok(!JSON.stringify(r.body).includes("PRIVATE_ADMIN"));assert.equal(f.routes(),1);
 });
 test("same quote is reusable for distinct legitimate intentions and is not consumed",async()=>{
@@ -125,8 +163,8 @@ test("parallel identical HTTP submissions return one order and one event",async(
   const f=await fixture();
   // Diagnosis (no assertion weakened): a transport failure is reported per request instead of aborting the whole test.
   const settled=await Promise.allSettled(Array.from({length:6},()=>http(f.buyer.token,"/orders",bodyFor(f.intent))));
-  const summary=JSON.stringify(settled.map(s=>s.status==="fulfilled"?{status:s.value.status,code:s.value.body.error?.code}:{transport:String(s.reason)}));
-  assert.ok(settled.every(s=>s.status==="fulfilled"),"transport failure: "+summary);
+  const summary=JSON.stringify(settled.map(s=>s.status==="fulfilled"?{status:s.value.status,code:s.value.body.error?.code,resets:s.value.resets}:{transport:String(s.reason)}));
+  assert.ok(settled.every(s=>s.status==="fulfilled"),"transport failure: "+summary+" resets: "+JSON.stringify(transportResets));
   const results=settled.map(s=>(s as PromiseFulfilledResult<{status:number;body:Record<string,any>}>).value);
   assert.equal(results.filter(r=>r.status===201).length,1,summary);assert.ok(results.every(r=>[200,201].includes(r.status)),JSON.stringify(results));
   assert.equal(new Set(results.map(r=>r.body.receipt.orderId)).size,1);
@@ -233,10 +271,13 @@ test("ordinary last revocation racing a new order never leaves a waiting order w
   else {assert.equal((revoked.reason as {code?:string}).code,"STORE_ORDERS_NEED_MANAGER");assert.equal(order.status,201);}
 });
 test("snapshot survives edits/deletions of source data and phone; cross UID and direct Firestore are denied",async()=>{
-  const f=await fixture();const phone=`+519${String(++n).padStart(8,"0")}`;await auth.updateUser(f.buyer.uid,{phoneNumber:phone});
+  // HU03 (alternativa A): el teléfono del pedido procede del perfil users/{uid}.phone.
+  const f=await fixture();const phone=`+519${String(++n).padStart(8,"0")}`;await db.doc(`users/${f.buyer.uid}`).update({phone});
   const intent={...f.intent,accepted:parseAcceptedPurchase({...f.intent.accepted,buyerPhone:phone})};
   const first=await f.service.confirm(intent);assert.equal(first.status,201);
-  await auth.updateUser(f.buyer.uid,{phoneNumber:`+519${String(++n).padStart(8,"0")}`});
+  assert.equal((await db.doc(`food_orders/${(first.body.receipt as any).orderId}`).get()).data()!.buyerSnapshot.phone,phone);
+  await db.doc(`users/${f.buyer.uid}`).update({phone:`+519${String(++n).padStart(8,"0")}`});
+  assert.deepEqual((await f.service.confirm(intent)).body,first.body); // Intento persistido: resultado original, sin reenvío.
   await db.doc(`products/${f.product}`).delete();await db.doc(`stores/${f.store}`).update({name:"Otro",address:"Otra dirección"});
   await db.doc(`users/${f.buyer.uid}/addresses/${f.address}`).delete();
   // Simulate an external later state update; no HU19 operation is implemented.
@@ -251,6 +292,18 @@ test("snapshot survives edits/deletions of source data and phone; cross UID and 
       assert.equal((await fetch(url,{method:"PATCH",headers:{Authorization:`Bearer ${actor.token}`,"Content-Type":"application/json"},body:JSON.stringify({fields:{status:{stringValue:"HACKED"}}})})).status,403);
     }
   }
+});
+test("HU03: profile phone changed between review and purchase requires review; Auth phone is never a fallback",async()=>{
+  const f=await fixture();const reviewed=`+519${String(++n).padStart(8,"0")}`;await db.doc(`users/${f.buyer.uid}`).update({phone:reviewed});
+  await db.doc(`users/${f.buyer.uid}`).update({phone:`+519${String(++n).padStart(8,"0")}`});
+  const changed=await f.service.confirm({...f.intent,accepted:parseAcceptedPurchase({...f.intent.accepted,buyerPhone:reviewed})});
+  assert.equal(changed.status,409);assert.equal(changed.body.reason,"REVIEW_REQUIRED");
+  assert.equal((await db.doc(`order_attempts/${f.buyer.uid}/intents/${f.intent.intentId}`).get()).data()!.outcome,"REJECTED_FINAL");
+  // Formato antiguo en el perfil y teléfono en Auth: el pedido se crea sin teléfono (ausencia permitida).
+  await db.doc(`users/${f.buyer.uid}`).update({phone:"987654321"});
+  await auth.updateUser(f.buyer.uid,{phoneNumber:`+519${String(++n).padStart(8,"0")}`});
+  const fresh={...f.intent,intentId:randomUUID()};const created=await f.service.confirm(fresh);assert.equal(created.status,201);
+  assert.equal((await db.doc(`food_orders/${(created.body.receipt as any).orderId}`).get()).data()!.buyerSnapshot.phone,null);
 });
 test("empty HU04 label is preserved without invented pickup instructions or buyer phone",async()=>{
   const f=await fixture();await db.doc(`users/${f.buyer.uid}/addresses/${f.address}`).update({label:""});

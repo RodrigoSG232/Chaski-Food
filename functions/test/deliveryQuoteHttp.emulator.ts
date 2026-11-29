@@ -73,8 +73,9 @@ test("local y dirección propios devuelven una cotización temporal simulada", a
   assert.deepEqual(body.storeLocation, { latitude: -12.04596, longitude: -77.03054 });
   assert.deepEqual(body.deliveryLocation, { latitude: -12.0515, longitude: -77.0345 });
   assert.equal(Date.parse(String(body.expiresAt)) - Date.parse(String(body.quotedAt)), 300_000);
-  assert.deepEqual(Object.keys(body).sort(), ["currency", "deliveryFeeMinor", "deliveryLocation", "distanceMeters",
+  assert.deepEqual(Object.keys(body).sort(), ["buyer", "currency", "deliveryFeeMinor", "deliveryLocation", "distanceMeters",
     "expiresAt", "quoteId", "quotedAt", "storeLocation", "tariffVersion"]);
+  assert.deepEqual(Object.keys(body.buyer as object).sort(), ["displayName", "phone"]); // HU03: contacto del perfil, solo del propio UID.
   assert.equal((await db.collection("orders").get()).size, beforeOrders);
   assert.equal((await db.collection("food_orders").get()).size, beforeFoodOrders);
   assert.deepEqual((await db.doc("stores/quote-store").get()).data(), beforeStore);

@@ -11,7 +11,11 @@ data class BuyerOrderDetailUiState(
     val loading: Boolean = true, val detail: BuyerOrderDetail? = null, val notFound: Boolean = false,
     val signedIn: Boolean = true, val message: String? = null, val cancelling: Boolean = false,
     val notice: String? = null,
-)
+) {
+    /** HU18: derivado del estado del pedido; la pantalla solo lo pinta. */
+    val cancellationOption: BuyerCancellationOption
+        get() = detail?.summary?.let { buyerCancellationOption(it.status, it.deliveryOutcome) } ?: BuyerCancellationOption.None
+}
 
 @HiltViewModel
 class BuyerOrderDetailViewModel @Inject constructor(private val repository: BuyerOrdersRepository, savedState: SavedStateHandle) : ViewModel() {

@@ -26,6 +26,19 @@ data class DeliveryQuote(
     }
 }
 
+/**
+ * HU03 (alternativa A): contacto del comprador según su perfil, devuelto por foodApi junto a la cotización.
+ * [profileDisplayName] null significa que se usa el nombre de Authentication (misma regla que createOrder);
+ * [phone] null significa teléfono ausente, inválido o en formato antiguo: nunca se sustituye por el de Auth.
+ */
+data class QuotedBuyerContact(val profileDisplayName: String?, val phone: String?) {
+    init {
+        require(profileDisplayName == null || profileDisplayName.isNotBlank())
+        require(phone == null || phone.matches(PROFILE_PHONE))
+    }
+    companion object { val PROFILE_PHONE = Regex("[+]519[0-9]{8}") }
+}
+
 enum class DeliveryQuoteFailure {
     SESSION_CHANGED, AUTHENTICATION_REQUIRED, ADDRESS_NOT_FOUND,
     STORE_UNAVAILABLE, BUSINESS_SUSPENDED, BUSINESS_NOT_APPROVED,
@@ -37,7 +50,8 @@ enum class DeliveryQuoteFailure {
 }
 
 sealed interface DeliveryQuoteResult {
-    data class Quoted(val quote: DeliveryQuote) : DeliveryQuoteResult
+    /** [buyer] es null solo en lectores de prueba; el adaptador HTTP siempre lo exige. */
+    data class Quoted(val quote: DeliveryQuote, val buyer: QuotedBuyerContact? = null) : DeliveryQuoteResult
     data class Failed(val reason: DeliveryQuoteFailure) : DeliveryQuoteResult
 }
 

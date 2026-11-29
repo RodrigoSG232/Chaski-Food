@@ -10,6 +10,7 @@ import com.chaskifood.app.feature.checkout.domain.DeliveryQuote
 import com.chaskifood.app.feature.checkout.domain.DeliveryQuoteFailure
 import com.chaskifood.app.feature.checkout.domain.DeliveryQuoteReader
 import com.chaskifood.app.feature.checkout.domain.DeliveryQuoteResult
+import com.chaskifood.app.feature.checkout.domain.QuotedBuyerContact
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.text.ParsePosition
@@ -38,9 +39,11 @@ internal class HttpDeliveryQuoteReader @Inject constructor(
                 val response = api.quote(DeliveryQuoteRequest(storeId, addressId), "Bearer $token")
                 if (!tokens.isCurrent(ownerUid, sessionGeneration)) return@withTimeout failed(DeliveryQuoteFailure.SESSION_CHANGED)
                 if (!response.isSuccessful) return@withTimeout mapError(response)
-                val quote = response.body()?.toDomain() ?: return@withTimeout failed(DeliveryQuoteFailure.MALFORMED_RESPONSE)
+                val body = response.body() ?: return@withTimeout failed(DeliveryQuoteFailure.MALFORMED_RESPONSE)
+                val quote = body.toDomain()
+                val buyer = QuotedBuyerContact(body.buyer.displayName, body.buyer.phone)
                 if (!tokens.isCurrent(ownerUid, sessionGeneration)) failed(DeliveryQuoteFailure.SESSION_CHANGED)
-                else DeliveryQuoteResult.Quoted(quote)
+                else DeliveryQuoteResult.Quoted(quote, buyer)
             }
         } catch (_: BuyerSessionChanged) {
             failed(DeliveryQuoteFailure.SESSION_CHANGED)

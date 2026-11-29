@@ -35,7 +35,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.chaskifood.app.feature.cart.presentation.formatCartPrice
+import com.chaskifood.app.feature.orders.domain.BuyerCancellationOption
 import com.chaskifood.app.feature.orders.domain.BuyerOrderDetail
+import com.chaskifood.app.feature.orders.domain.buyerCancellationOption
 import com.chaskifood.app.ui.components.ChaskiAppBar
 import com.chaskifood.app.ui.components.ChaskiButtonVariant
 import com.chaskifood.app.ui.components.ChaskiButton
@@ -78,7 +80,7 @@ internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () 
                 state.notFound -> OrdersMessage(Icons.Filled.SearchOff, "No encontramos este pedido",
                     "Puede que no exista o que no pertenezca a esta cuenta.", "Volver a mis pedidos", ChaskiButtonVariant.Outlined, onBack)
                 detail != null -> DetailBody(detail, state.message, state.notice, state.cancelling, onRefresh,
-                    { confirmCancellation = true }, onTrack, onRate, onReport)
+                    { confirmCancellation = true }, onTrack, onRate, onReport, state.cancellationOption)
                 state.message != null -> OrdersMessage(Icons.Filled.WifiOff, "No pudimos cargar el pedido", state.message,
                     "Reintentar", ChaskiButtonVariant.Primary, onRefresh)
                 else -> OrdersLoading("Cargando el pedido…")
@@ -91,7 +93,8 @@ internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () 
 private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: String?, cancelling: Boolean,
     onRetry: () -> Unit, onCancel: () -> Unit,
     onTrack: (String) -> Unit, onRate: (String) -> Unit = {},
-    onReport: (String, String, String?) -> Unit = { _, _, _ -> }) {
+    onReport: (String, String, String?) -> Unit = { _, _, _ -> },
+    cancellationOption: BuyerCancellationOption = buyerCancellationOption(detail.summary.status, detail.summary.deliveryOutcome)) {
     val summary = detail.summary
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(ChaskiDimens.SpacingLg),
         verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd)) {
@@ -122,8 +125,21 @@ private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: Strin
             item("track") { ChaskiButton("Seguir pedido", onClick = { onTrack(summary.orderId) }) }
         // HU27: the rating screen asks the server for eligibility (window, already rated); here only COMPLETED opens it.
         // HU26: report or consult incidents; the server decides type/window, the screen only offers the valid ones.
-        item("report") { ChaskiButton("Reportar un problema o ver incidencias", onClick = {
-            onReport(summary.orderId, summary.status, summary.deliveryOutcome) }, variant = ChaskiButtonVariant.Outlined) }
+        // HU18: fuera de PENDING_CONFIRMATION no hay cancelación; se explica y se ofrece HU26 si su matriz lo permite.
+        when (cancellationOption) {
+            BuyerCancellationOption.Cancellable ->
+                item("report") { ChaskiButton("Reportar un problema o ver incidencias", onClick = {
+                    onReport(summary.orderId, summary.status, summary.deliveryOutcome) }, variant = ChaskiButtonVariant.Outlined) }
+            BuyerCancellationOption.ReportInstead -> item("not-cancellable") {
+                DetailCard {
+                    Text("Este pedido ya no se puede cancelar", style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold, color = ChaskiTextPrimary)
+                    ChaskiButton("Reportar un problema", onClick = {
+                        onReport(summary.orderId, summary.status, summary.deliveryOutcome) }, variant = ChaskiButtonVariant.Outlined)
+                }
+            }
+            BuyerCancellationOption.None -> Unit
+        }
         if (summary.status == "COMPLETED")
             item("rate") { ChaskiButton("Valorar o ver valoración", onClick = { onRate(summary.orderId) },
                 variant = ChaskiButtonVariant.Outlined) }
