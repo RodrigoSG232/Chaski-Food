@@ -50,6 +50,20 @@ internal abstract class CheckoutDataModule {
             .baseUrl(BuildConfig.ELIGIBILITY_API_BASE_URL).build().create(DeliveryQuoteApi::class.java)
     }
 
+    // HU31: read-only background recovery of uncertain purchases.
+    @Binds
+    abstract fun bindReconciliationScheduler(impl: com.chaskifood.app.feature.checkout.data.sync.WorkManagerCheckoutReconciliationScheduler):
+        com.chaskifood.app.feature.checkout.data.sync.CheckoutReconciliationScheduler
+
+    @Binds
+    abstract fun bindAutoRecovery(impl: com.chaskifood.app.feature.checkout.data.sync.ReconciliationBudget):
+        com.chaskifood.app.feature.checkout.domain.CheckoutAutoRecovery
+
+    @Binds
+    @dagger.multibindings.IntoSet
+    abstract fun bindCheckoutSync(impl: com.chaskifood.app.feature.checkout.data.sync.CheckoutSyncContributor):
+        com.chaskifood.app.core.sync.SyncContributor
+
     @Binds
     abstract fun bindCheckoutRepository(impl: FirebaseCheckoutRepository): CheckoutRepository
 

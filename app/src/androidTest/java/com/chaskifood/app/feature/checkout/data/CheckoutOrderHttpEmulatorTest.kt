@@ -111,7 +111,7 @@ class CheckoutOrderHttpEmulatorTest {
             withTimeout(15000){shared.states.first {it.phase==AccessContextPhase.RESOLVED}}
             val authorization=SharedCheckoutPurchaseGuard(shared)
             var canPurchase=true
-            val operations=CheckoutOrderOperations(store,sessions,orderHttp,CheckoutPurchaseGuard {uid,buy->authorization.allows(uid,buy)&&(!buy||canPurchase)})
+            val operations=CheckoutOrderOperations(store,sessions,orderHttp,CheckoutPurchaseGuard {uid,buy->authorization.allows(uid,buy)&&(!buy||canPurchase)},object:com.chaskifood.app.feature.checkout.data.sync.CheckoutReconciliationScheduler{override fun schedule()=Unit})
             val repository=FirebaseCheckoutRepository(contexts,offers,db,
                 HttpStorePurchaseEligibilityReader(retrofit.create(StoreEligibilityApi::class.java),tokens),
                 HttpDeliveryQuoteReader(retrofit.create(DeliveryQuoteApi::class.java),tokens,json),SystemCheckoutClock(),
