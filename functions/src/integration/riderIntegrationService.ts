@@ -1,4 +1,5 @@
 import { createDeliveryFailedIncident } from "../orders/orderIncidentService";
+import { applyDeliveryChatLifecycle } from "../orders/deliveryChatService";
 import { FieldPath,Firestore,Timestamp } from "firebase-admin/firestore";
 import { OrderHttpError } from "../orders/orderRequest";
 import { decideCollection,publicCollectionReview,encodeRiderOrdersCursor,payloadHash,projectRiderOrder,RIDER_PAGE_MAX,RIDER_SCAN_BATCH,RIDER_SCAN_MAX,RiderOrdersCursor,RiderEvent,riderEventAllowedForPayment,riderOrderId,riderPaymentEligibility,RiderTracking } from "./riderIntegrationPolicy";
@@ -9,7 +10,9 @@ import { PickupSecurity,readPickupSecurity,storedPickupSecurity,verificationIsCu
 export class RiderIntegrationService{
   /** E5.3: [activation] limits Rider to the configured stores; DISABLED by default (fail-safe). */
   constructor(private readonly db:Firestore,private readonly now:()=>number=Date.now,
-    private readonly activation:RiderActivation={mode:"DISABLED"}){}
+    private readonly activation:RiderActivation={mode:"DISABLED"},
+    /** HU25: delivery chat lifecycle; DISABLED unless explicitly enabled (Rider cannot take part yet, RID-05). */
+    private readonly deliveryChat=false){}
 
   /** E1.3: READY_FOR_PICKUP ordered by readyAt then document id; eligibility is applied before filling the page.
    * Examines at most RIDER_SCAN_MAX documents; nextCursor always points to the LAST EXAMINED one (may follow an empty page). */
@@ -138,6 +141,9 @@ export class RiderIntegrationService{
       tx.update(orderRef,update as Record<string,any>);
       // D-B6 (HU26): operational incident of an unsuccessful delivery, atomic with the event and deduplicated by it.
       if(event.eventType==="COMPLETED_UNSUCCESSFULLY")createDeliveryFailedIncident(tx,orderRef,order,event,at);
+      // HU25: open/close the conversation of THIS assignment atomically with the order change.
+      applyDeliveryChatLifecycle(tx,this.db,this.deliveryChat,order,event.eventType,
+        {id:event.assignmentId,version:event.assignmentVersion},event.rider?.id??null,at);
       tx.create(eventRef,{schemaVersion:1,...event,payloadHash:hash,receivedAt,
         ...(terminal?{collectionStatus,collectionReview:publicReview}:{})});
       if(nextStatus!==order.status)tx.create(orderRef.collection("status_history").doc(`rider_${event.eventSequence}`),{

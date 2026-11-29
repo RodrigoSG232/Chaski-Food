@@ -20,6 +20,8 @@ import { OrderCancellationService } from "./orders/orderCancellationService";
 import { OrderRatingService } from "./orders/orderRatingService";
 import { parseRatingRequest } from "./orders/orderRatingPolicy";
 import { OrderIncidentService } from "./orders/orderIncidentService";
+import { DeliveryChatService } from "./orders/deliveryChatService";
+import { deliveryChatEnabled, parseChatMessage } from "./orders/deliveryChatPolicy";
 import { parseAdminIncidentCommand, parseIncidentRequest } from "./orders/orderIncidentPolicy";
 import { readEvidence, StorageEvidenceVerifier } from "./orders/storageEvidenceVerifier";
 import { parsePermitRequest } from "./orders/incidentUploadPolicy";
@@ -48,6 +50,8 @@ export interface FoodApiDependencies {
   routeFixture?: string;
   /** E5: Rider scope (CHASKI_RIDER_ACTIVATION). Absent = DISABLED; an invalid value fails closed. */
   riderActivation?: () => RiderActivation;
+  /** HU25: explicit activation of the delivery chat (DISABLED by default). */
+  deliveryChat?: () => boolean;
   routeReader(runtime: RuntimeEnvironment): { reader: RouteReader };
 }
 /** Same authoritative services in LOCAL and CLOUD; tests inject only platform boundaries. */
@@ -340,6 +344,26 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
       const trackingPath = /^\/api\/v1\/me\/orders\/([^/]+)\/tracking\/?$/.exec(request.path);
       const myOrderPath = /^\/api\/v1\/me\/orders\/([^/]+)\/?$/.exec(request.path);
       const cancelPath = /^\/api\/v1\/me\/orders\/([^/]+)\/cancel\/?$/.exec(request.path);
+      // HU25: buyer side of the delivery conversation; messages are read with a rules-restricted Firestore listener.
+      const chatPath = /^\/api\/v1\/me\/orders\/([^/]+)\/chat\/?$/.exec(request.path);
+      const chatMessagesPath = /^\/api\/v1\/me\/orders\/([^/]+)\/chat\/messages\/?$/.exec(request.path);
+      if (chatPath || chatMessagesPath) {
+        const expected = chatPath ? "GET" : "POST";
+        if (request.method !== expected) { response.status(405).set("Allow", expected).json({error:"METHOD_NOT_ALLOWED"}); return; }
+        try {
+          if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+          const app = dependencies.app(runtime), uid = await verifyBuyerToken(getAuth(app), request.get("authorization"));
+          const service = new DeliveryChatService(getFirestore(app), dependencies.deliveryChat?.() ?? false);
+          response.status(200).json(chatPath ? await service.current(uid, decodeURIComponent(chatPath[1]))
+            : await service.send(uid, decodeURIComponent(chatMessagesPath![1]), parseChatMessage(request.body)));
+        } catch (error) {
+          if (error instanceof AuthenticationRequired) response.status(401).json({error:"AUTHENTICATION_REQUIRED"});
+          else if (error instanceof OrderHttpError) response.status(error.status).json({error:error.code});
+          else if (error instanceof URIError) response.status(404).json({error:"ORDER_NOT_FOUND"});
+          else response.status(503).json({error:"CHAT_UNAVAILABLE"});
+        }
+        return;
+      }
       // HU27: own rating of a COMPLETED order and public store aggregates (never individual ratings or comments).
       const ratingPath = /^\/api\/v1\/me\/orders\/([^/]+)\/rating\/?$/.exec(request.path);
       const storeRatingsPath = /^\/api\/v1\/store-ratings\/?$/.test(request.path);

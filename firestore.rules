@@ -706,6 +706,18 @@ service cloud.firestore {
     function noticeBusiness(id) { return /databases/$(database)/documents/business_requests/$(id); }
     function noticeAudit(id) { return /databases/$(database)/documents/audit_logs/$(id); }
 
+    // HU25 (D-B7): delivery conversation per order + assignment. The buyer only READS its own conversation and messages
+    // (live listener); every write goes through foodApi/riderApi, so no client can forge sender, time or order.
+    match /delivery_chats/{chatId} {
+      allow read: if signedIn() && resource.data.buyerUid == request.auth.uid;
+      allow write: if false;
+      match /messages/{messageId} {
+        allow read: if signedIn()
+          && get(/databases/$(database)/documents/delivery_chats/$(chatId)).data.buyerUid == request.auth.uid;
+        allow write: if false;
+      }
+    }
+
     match /store_notices/{id} {
       allow read: if signedIn() && resource.data.ownerUid == request.auth.uid;
       allow create: if admin()

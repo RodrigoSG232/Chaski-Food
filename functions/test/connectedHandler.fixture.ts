@@ -5,7 +5,7 @@ import { createFoodApiHandler } from "../src/foodApiHandler";
 import { resolveRuntimeEnvironment } from "../src/runtimeEnvironment";
 import { RiderActivation } from "../src/integration/riderActivation";
 
-export function connectedHttp(app: App, riderActivation?: RiderActivation) {
+export function connectedHttp(app: App, riderActivation?: RiderActivation, deliveryChat = false) {
   assert.equal(app.options.projectId, "demo-chaski-hu15");
   assert.equal(process.env.FIRESTORE_EMULATOR_HOST, "127.0.0.1:8089");
   assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, "127.0.0.1:9099");
@@ -14,6 +14,7 @@ export function connectedHttp(app: App, riderActivation?: RiderActivation) {
     app: () => app,
     routeReader: () => { throw new Error("REAL_ROUTE_FORBIDDEN_IN_CONNECTED_TEST"); },
     ...(riderActivation ? { riderActivation: () => riderActivation } : {}),
+    deliveryChat: () => deliveryChat,
   });
   return async (token: string | undefined, route: string, body?: unknown, method?: string) => {
     const url = new URL(`http://localhost/api/v1${route}`);
