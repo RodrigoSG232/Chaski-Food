@@ -79,7 +79,12 @@ class PhoneLinkEmulatorTest {
         }
         val notifications = (context.applicationContext as ChaskiApplication).notifications.get()
         repository = FirebaseAuthRepository(auth, SessionDataStore(context), FirebaseUserProfileStore(auth, db), notifications,
-            SignOutMarkerStore(PreferencesSignOutMarkerStorage(context)))
+            SignOutMarkerStore(PreferencesSignOutMarkerStorage(context)),
+            com.chaskifood.app.core.session.SessionLocalDataCleaner(context, db, object : com.chaskifood.app.feature.address.data.local.AddressSelectionStore {
+                override fun observe(ownerUid: String) = kotlinx.coroutines.flow.flowOf<String?>(null)
+                override suspend fun select(ownerUid: String, addressId: String?) = Unit
+                override suspend fun reconcile(ownerUid: String, availableAddressIds: Set<String>, defaultAddressId: String?): String? = null
+            }, emptySet()))
     }
     @After fun tearDown() { auth.signOut(); app.delete() }
 

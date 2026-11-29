@@ -27,9 +27,10 @@ class SplashViewModel @Inject constructor(
         val storedUserId = sessionDataStore.userId.firstOrNull()
         if (storedUserId != firebaseUser.uid) {
             try {
-                val token = firebaseUser.getIdToken(false).await().token ?: return false
+                // The token is only checked (a valid session can issue one); it is never stored (D-D4).
+                firebaseUser.getIdToken(false).await().token ?: return false
                 if (firebaseAuth.currentUser?.uid != firebaseUser.uid) return false
-                sessionDataStore.setSession(firebaseUser.uid, token)
+                sessionDataStore.setSession(firebaseUser.uid)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { return false }
         }

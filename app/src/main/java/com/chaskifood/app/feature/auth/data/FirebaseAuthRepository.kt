@@ -40,6 +40,7 @@ class FirebaseAuthRepository @Inject constructor(
     private val profileStore: FirebaseUserProfileStore,
     private val notifications:com.chaskifood.app.core.notifications.NotificationCoordinator,
     private val signOutMarker: SignOutMarkerStore,
+    private val localData: com.chaskifood.app.core.session.SessionLocalDataCleaner,
 ) : AuthRepository {
 
     private var resendToken: PhoneAuthProvider.ForceResendingToken? = null
@@ -68,7 +69,7 @@ class FirebaseAuthRepository @Inject constructor(
             if (user != null && firebaseUser != null) {
                 profileStore.ensure(firebaseUser)
                 val token = firebaseUser.getIdToken(false).await().token ?: ""
-                sessionDataStore.setSession(user.uid, token)
+                sessionDataStore.setSession(user.uid)
                 ApiResult.Success(user)
             } else {
                 ApiResult.Failure("No se pudo obtener la información del usuario.")
@@ -101,7 +102,7 @@ class FirebaseAuthRepository @Inject constructor(
                 profileStore.updateDisplayName(firebaseUser, normalizedName)
                 val user = firebaseUser.toAuthUser().copy(displayName = normalizedName)
                 val token = firebaseUser.getIdToken(false).await().token ?: ""
-                sessionDataStore.setSession(user.uid, token)
+                sessionDataStore.setSession(user.uid)
                 ApiResult.Success(user)
             } else {
                 ApiResult.Failure("No se pudo registrar el usuario.")
@@ -131,7 +132,7 @@ class FirebaseAuthRepository @Inject constructor(
             if (user != null && firebaseUser != null) {
                 profileStore.ensure(firebaseUser)
                 val token = firebaseUser.getIdToken(false).await().token ?: ""
-                sessionDataStore.setSession(user.uid, token)
+                sessionDataStore.setSession(user.uid)
                 ApiResult.Success(user)
             } else {
                 ApiResult.Failure("No se pudo iniciar sesión con Google.")
@@ -257,7 +258,7 @@ class FirebaseAuthRepository @Inject constructor(
             firebaseAuth.currentUser?.let { user ->
                 profileStore.ensure(user)
                 val token = user.getIdToken(false).await().token ?: error("No se pudo renovar la sesión.")
-                sessionDataStore.setSession(user.uid, token)
+                sessionDataStore.setSession(user.uid)
             }
             ApiResult.Success(Unit)
         } catch (cancelled: CancellationException) {
@@ -346,10 +347,13 @@ class FirebaseAuthRepository @Inject constructor(
     override suspend fun signOut(): Boolean {
         // Durable before anything else: if the process dies before the SDK persists signOut, startup completes it.
         // A failed marker never blocks the sign-out; it is reported so the UI can warn about the residual risk.
-        val protected = firebaseAuth.currentUser?.uid?.let(signOutMarker::markSigningOut) ?: true
+        val uid = firebaseAuth.currentUser?.uid
+        val protected = uid?.let(signOutMarker::markSigningOut) ?: true
         notifications.beforeSignOut()
+        localData.beforeSignOut() // D-D2: bounded check of pending Firestore writes; never blocks offline
         firebaseAuth.signOut()
         sessionDataStore.clearSession()
+        uid?.let { localData.afterSignOut(it) } // D-D4: account-scoped local data of the previous account
         return protected
     }
 

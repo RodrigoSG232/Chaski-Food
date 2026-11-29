@@ -34,5 +34,7 @@ internal object FirebaseRuntime {
             }
             else -> error("Modalidad Firebase desconocida.")
         }
+        // D-D2: cache settings before the first Firestore use (emulator host is already set for LOCAL).
+        FirestoreCachePolicy.apply(app, FirebaseFirestore.getInstance(app), FirebaseAuth.getInstance(app).currentUser != null)
     }
 }
