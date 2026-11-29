@@ -49,7 +49,7 @@ class OfferViewModelsTest {
             state("store-1").value = StoreOfferState.Ready(offer(first, "Ceviche", "category-1"))
             state("store-2").value = StoreOfferState.Ready(offer(second, "Suspiro", "category-2"))
         }
-        val model = OfferSearchViewModel(available, offers).also { viewModels.put("search", it) }
+        val model = OfferSearchViewModel(feedOf(available, offers)).also { viewModels.put("search", it) }
         runCurrent()
 
         model.updateQuery("suspiro")
@@ -69,7 +69,7 @@ class OfferViewModelsTest {
             state("store-1").value = StoreOfferState.Ready(offer(first, "Ceviche", "category-1"))
             state("store-2").value = StoreOfferState.Ready(offer(second, "Suspiro", "category-2"))
         }
-        val model = OfferSearchViewModel(available, offers).also { viewModels.put("search", it) }
+        val model = OfferSearchViewModel(feedOf(available, offers)).also { viewModels.put("search", it) }
         runCurrent()
         val cheap = com.chaskifood.app.feature.search.domain.OfferFilters(maxPriceCents = 1000)
         assertEquals(0, model.previewCount(null, cheap)) // both products cost S/ 15.00
@@ -96,7 +96,7 @@ class OfferViewModelsTest {
     fun `categoria abierta desde Inicio se aplica y conserva precio y orden elegidos`() = runTest {
         val first = store("store-1", "Miraflores")
         val offers = FakeStoreOffers().apply { state("store-1").value = StoreOfferState.Ready(offer(first, "Ceviche", "category-1")) }
-        val model = OfferSearchViewModel(FakeAvailableStores(ready(first)), offers).also { viewModels.put("search", it) }
+        val model = OfferSearchViewModel(feedOf(FakeAvailableStores(ready(first)), offers)).also { viewModels.put("search", it) }
         runCurrent()
         val chosen = com.chaskifood.app.feature.search.domain.OfferFilters(maxPriceCents = 5000,
             sort = com.chaskifood.app.feature.search.domain.OfferSort.PRICE_ASC)
@@ -114,7 +114,7 @@ class OfferViewModelsTest {
         val offers = FakeStoreOffers().apply {
             state(store.id).value = StoreOfferState.Ready(offer(store, "Ceviche", "category-1"))
         }
-        val model = OfferSearchViewModel(available, offers).also { viewModels.put("search", it) }
+        val model = OfferSearchViewModel(feedOf(available, offers)).also { viewModels.put("search", it) }
         runCurrent()
         assertEquals(1, (model.uiState.value as OfferSearchUiState.Content).results.stores.size)
 
@@ -129,7 +129,7 @@ class OfferViewModelsTest {
     @Test
     fun `busqueda distingue direccion requerida y error`() = runTest {
         val available = FakeAvailableStores(AvailableStoresState.AddressRequired)
-        val model = OfferSearchViewModel(available, FakeStoreOffers()).also { viewModels.put("search", it) }
+        val model = OfferSearchViewModel(feedOf(available, FakeStoreOffers())).also { viewModels.put("search", it) }
         runCurrent()
         assertTrue(model.uiState.value is OfferSearchUiState.AddressRequired)
 
@@ -143,7 +143,7 @@ class OfferViewModelsTest {
         val repository = FakeStoreOffers()
         val model = StoreOfferViewModel(
             SavedStateHandle(mapOf("storeId" to "store-1")),
-            repository,
+            feedOf(FakeAvailableStores(AvailableStoresState.Loading), repository),
         ).also { viewModels.put("store", it) }
         runCurrent()
         assertEquals("store-1", repository.lastObservedId)
@@ -167,7 +167,7 @@ class OfferViewModelsTest {
             SavedStateHandle(
                 mapOf("storeId" to store.id, "productId" to "product-Ceviche"),
             ),
-            repository,
+            feedOf(FakeAvailableStores(AvailableStoresState.Loading), repository),
         ).also { viewModels.put("detail", it) }
         runCurrent()
 
@@ -182,7 +182,7 @@ class OfferViewModelsTest {
         repository.state(store.id).value = StoreOfferState.Ready(offer(store, "Ceviche", "category-1"))
         val model = ProductDetailViewModel(
             SavedStateHandle(mapOf("storeId" to store.id, "productId" to "product-Ceviche")),
-            repository,
+            feedOf(FakeAvailableStores(AvailableStoresState.Loading), repository),
         ).also { viewModels.put("detail-unavailable", it) }
         runCurrent()
 
@@ -244,4 +244,22 @@ private class FakeStoreOffers : StoreOfferRepository {
         lastObservedId = storeId
         return state(storeId)
     }
+}
+
+/** Real feed wiring with an always-online network and no cache (offline behaviour is covered by CachingOfferFeedTest). */
+private fun feedOf(available: AvailableStoresRepository, offers: StoreOfferRepository) =
+    com.chaskifood.app.feature.search.data.CachingOfferFeed(available, offers, NoCache, AlwaysOnline, NoContext)
+
+private object AlwaysOnline : com.chaskifood.app.core.network.NetworkStatus {
+    override val online: Flow<Boolean> = MutableStateFlow(true)
+}
+private object NoContext : com.chaskifood.app.feature.search.domain.OfferCacheContext {
+    override suspend fun current(): Pair<String, String>? = null
+}
+private object NoCache : com.chaskifood.app.feature.search.domain.OfferCacheRepository {
+    override suspend fun save(ownerUid: String, addressId: String, addressVersion: Long, offers: List<StoreOffer>, now: Long) = Unit
+    override suspend fun load(ownerUid: String, addressId: String, now: Long) = com.chaskifood.app.feature.search.domain.CacheLookup.None
+    override suspend fun invalidateIfStale(ownerUid: String, addressId: String, addressVersion: Long) = Unit
+    override suspend fun prune(now: Long) = 0
+    override suspend fun invalidate(ownerUid: String) = Unit
 }

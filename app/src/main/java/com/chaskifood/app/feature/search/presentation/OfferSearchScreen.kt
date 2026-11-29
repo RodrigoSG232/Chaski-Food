@@ -107,6 +107,12 @@ fun OfferSearchContent(
             action = "SELECCIONAR DIRECCIÓN",
             onAction = onSelectAddress,
         )
+        is OfferSearchUiState.Offline -> SearchMessage(
+            message = offlineMessage(state.expired),
+            modifier = modifier,
+            action = "REINTENTAR",
+            onAction = onRetry,
+        )
         is OfferSearchUiState.Error -> SearchMessage(
             message = state.message,
             modifier = modifier,
@@ -118,6 +124,9 @@ fun OfferSearchContent(
             contentPadding = PaddingValues(bottom = ChaskiDimens.SpacingXxl),
             verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd),
         ) {
+            if (state.freshness != com.chaskifood.app.feature.search.domain.OfferFreshness.Live) item(key = "freshness") {
+                OfferFreshnessBanner(state.freshness, Modifier.padding(top = ChaskiDimens.SpacingLg))
+            }
             item(key = "search") {
                 Column(
                     modifier = Modifier.padding(
@@ -221,7 +230,7 @@ private fun SearchSectionTitle(text: String) {
 }
 
 @Composable
-private fun StoreResultCard(store: DiscoverableStore, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun StoreResultCard(store: DiscoverableStore, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(modifier.fillMaxWidth().clickable(onClick = onClick), shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(ChaskiDimens.SpacingMd), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(store.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

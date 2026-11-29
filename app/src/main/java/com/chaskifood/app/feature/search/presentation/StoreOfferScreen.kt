@@ -81,8 +81,10 @@ fun StoreOfferScreen(
             StoreOfferUiState.Loading -> StoreOfferMessage("Cargando oferta…")
             is StoreOfferUiState.Unavailable -> StoreOfferMessage(current.message)
             is StoreOfferUiState.Error -> StoreOfferMessage(current.message)
+            is StoreOfferUiState.Offline -> StoreOfferMessage(offlineMessage(current.expired))
             is StoreOfferUiState.Success -> StoreOfferContent(
                 offer = current.offer,
+                freshness = current.freshness,
                 onProductClick = { onProductClick(it.storeId, it.id) },
             )
         }
@@ -96,6 +98,7 @@ fun StoreOfferContent(
     offer: StoreOffer,
     onProductClick: (com.chaskifood.app.feature.search.domain.StoreOfferProduct) -> Unit,
     modifier: Modifier = Modifier,
+    freshness: com.chaskifood.app.feature.search.domain.OfferFreshness = com.chaskifood.app.feature.search.domain.OfferFreshness.Live,
 ) {
     var selectedCategoryId by remember(offer.store.id) { mutableStateOf<String?>(null) }
     val visibleCategories = offer.categories.filter { selectedCategoryId == null || it.id == selectedCategoryId }
@@ -104,6 +107,9 @@ fun StoreOfferContent(
         contentPadding = PaddingValues(bottom = ChaskiDimens.SpacingXxl),
         verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd),
     ) {
+        if (freshness != com.chaskifood.app.feature.search.domain.OfferFreshness.Live) item(key = "freshness") {
+            OfferFreshnessBanner(freshness, Modifier.padding(top = ChaskiDimens.SpacingMd))
+        }
         item(key = "store") {
             Column {
                 Box(

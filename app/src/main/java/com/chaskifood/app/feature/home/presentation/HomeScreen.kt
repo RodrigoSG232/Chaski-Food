@@ -52,6 +52,10 @@ import com.chaskifood.app.feature.discover.presentation.AvailableStoresContent
 import com.chaskifood.app.feature.discover.presentation.AvailableStoresViewModel
 import com.chaskifood.app.feature.search.domain.browsableCategories
 import com.chaskifood.app.feature.search.presentation.OfferSearchUiState
+import com.chaskifood.app.feature.search.presentation.OfferFreshnessBanner
+import com.chaskifood.app.feature.search.presentation.StoreResultCard
+import com.chaskifood.app.feature.search.presentation.offlineMessage
+import com.chaskifood.app.feature.search.domain.OfferFreshness
 import com.chaskifood.app.feature.cart.presentation.CartAccessButton
 import com.chaskifood.app.ui.components.collectChaskiState
 import com.chaskifood.app.ui.components.HomeIcons
@@ -109,6 +113,11 @@ fun HomeScreen(
             }
         }
 
+        // HU30 (IhJBP): one marker for the whole screen while categories, featured offers and stores come from a snapshot.
+        val cachedDiscovery = (discovery as? OfferSearchUiState.Content)?.takeIf { it.freshness != OfferFreshness.Live }
+        if (cachedDiscovery != null) item(key = "offer-freshness") {
+            OfferFreshnessBanner(cachedDiscovery.freshness, Modifier.padding(top = ChaskiDimens.SpacingLg))
+        }
         item(key = "search-entry") {
             SearchEntryCard(onOpenSearch, Modifier.padding(horizontal = ChaskiDimens.ScreenPadding).padding(top = ChaskiDimens.SpacingLg))
         }
@@ -127,7 +136,17 @@ fun HomeScreen(
             item(key = "featured") { FeaturedRow(content!!.featured) { onProductClick(it.storeId, it.id) } }
         }
 
-        item(key = "available-stores") {
+        if (cachedDiscovery != null) {
+            // The live store list is unavailable offline: show the stores of the same snapshot, marked above.
+            item(key = "cached-stores-title") { HomeSectionTitle("Locales (información guardada)") }
+            items(cachedDiscovery.stores, key = { "cached-store-${it.id}" }) { store ->
+                StoreResultCard(store, onClick = { onRestaurantClick(store.id) },
+                    modifier = Modifier.padding(horizontal = ChaskiDimens.ScreenPadding, vertical = ChaskiDimens.SpacingSm))
+            }
+        } else if (discovery is OfferSearchUiState.Offline) item(key = "offline") {
+            Text(offlineMessage(discovery.expired), color = ChaskiTextPrimary,
+                modifier = Modifier.padding(ChaskiDimens.ScreenPadding).semantics { liveRegion = LiveRegionMode.Polite })
+        } else item(key = "available-stores") {
             AvailableStoresContent(
                 state = availableStoresState,
                 onSelectAddress = onOpenLocations,
@@ -139,7 +158,7 @@ fun HomeScreen(
                 ),
             )
         }
-        if (availableStoresState is com.chaskifood.app.feature.discover.presentation.AvailableStoresUiState.Success) {
+        if (cachedDiscovery == null && availableStoresState is com.chaskifood.app.feature.discover.presentation.AvailableStoresUiState.Success) {
             item(key = "see-all") {
                 TextButton(
                     onClick = onSeeAll,
