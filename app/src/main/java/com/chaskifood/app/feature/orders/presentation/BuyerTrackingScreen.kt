@@ -37,16 +37,17 @@ import kotlinx.coroutines.delay
  * The order detail shows a summary and links here with the real orderId. No device location permission is requested.
  */
 @Composable
-fun BuyerTrackingScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit, orderId: String,
+fun BuyerTrackingScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit, orderId: String, onOpenChat: (String) -> Unit = {},
     viewModel: BuyerTrackingViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LifecycleResumeEffect(viewModel) { viewModel.resume(); onPauseOrDispose { viewModel.pause() } }
-    BuyerTrackingContent(state, onBack, onRetry = viewModel::refresh, onOpenDetail = { onOpenDetail(orderId) })
+    BuyerTrackingContent(state, onBack, onRetry = viewModel::refresh, onOpenDetail = { onOpenDetail(orderId) },
+        onOpenChat = { onOpenChat(orderId) })
 }
 
 @Composable
 internal fun BuyerTrackingContent(state: BuyerTrackingUiState, onBack: () -> Unit, onRetry: () -> Unit, onOpenDetail: () -> Unit,
-    mapEnabled: Boolean = true) {
+    mapEnabled: Boolean = true, onOpenChat: () -> Unit = {}) {
     val tracking = state.tracking
     // Anchored to server time so changing the phone clock cannot make an old position look live.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -61,7 +62,7 @@ internal fun BuyerTrackingContent(state: BuyerTrackingUiState, onBack: () -> Uni
             when {
                 tracking == null && state.loading -> Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) { CircularProgressIndicator() }
                 tracking == null -> TrackingUnavailable(state.message ?: "No pudimos cargar el seguimiento.", onRetry, onBack)
-                else -> TrackingBody(tracking, tracking.serverTimeEpochMillis + elapsed, state.message, onRetry, onOpenDetail, mapEnabled)
+                else -> TrackingBody(tracking, tracking.serverTimeEpochMillis + elapsed, state.message, onRetry, onOpenDetail, mapEnabled, onOpenChat)
             }
         }
     }
@@ -69,7 +70,7 @@ internal fun BuyerTrackingContent(state: BuyerTrackingUiState, onBack: () -> Uni
 
 @Composable
 private fun TrackingBody(tracking: BuyerTracking, now: Long, connectionMessage: String?, onRetry: () -> Unit,
-    onOpenDetail: () -> Unit, mapEnabled: Boolean) {
+    onOpenDetail: () -> Unit, mapEnabled: Boolean, onOpenChat: () -> Unit = {}) {
     val sheet = trackingSheet(tracking, now, connectionMessage != null)
     var mapFailed by remember { mutableStateOf(false) }
     var recenter by remember { mutableIntStateOf(0) }
@@ -94,6 +95,9 @@ private fun TrackingBody(tracking: BuyerTracking, now: Long, connectionMessage: 
         trackingPaymentText(tracking)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
             color = ChaskiTextPrimary) }
         tracking.payment?.excess?.let { buyerExcessText(it) }?.let { Text(it, color = ChaskiTextPrimary) }
+        // HU25: only while a rider holds the current assignment (before pickup or on the way); availability is server-decided.
+        if (tracking.assigned && tracking.status in setOf("READY_FOR_PICKUP", "IN_DELIVERY"))
+            ChaskiButton("Escribir al repartidor", onClick = onOpenChat)
         ChaskiButton("Ver detalle del pedido", onClick = onOpenDetail, variant = ChaskiButtonVariant.Outlined)
     }
 }

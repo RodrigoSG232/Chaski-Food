@@ -474,6 +474,11 @@ fun ChaskiNavHost(
                     onBack = { navController.popBackStack() },
                 )
             }
+            // HU25: buyer side of the delivery conversation (server-decided availability; listener bound to this screen).
+            protectedComposable(access, navController, ChaskiDestinations.ORDER_CHAT,
+                arguments = listOf(navArgument("orderId") { type = NavType.StringType })) {
+                com.chaskifood.app.feature.chat.presentation.DeliveryChatScreen(onBack = { navController.popBackStack() })
+            }
             protectedComposable(access, navController, ChaskiDestinations.ADMIN_ORDER_INCIDENTS) {
                 com.chaskifood.app.feature.incidents.presentation.AdminIncidentsScreen(onBack = { navController.popBackStack() })
             }
@@ -657,7 +662,9 @@ fun ChaskiNavHost(
             protectedComposable(access, navController, ChaskiDestinations.ORDER_TRACKING,
                 arguments = listOf(navArgument("orderId") { type = NavType.StringType })) { entry ->
                 val orderId = entry.arguments?.getString("orderId").orEmpty()
-                BuyerTrackingScreen(onBack = { navController.popBackStack() }, orderId = orderId, onOpenDetail = { id ->
+                BuyerTrackingScreen(onBack = { navController.popBackStack() }, orderId = orderId,
+                    onOpenChat = { id -> navController.navigate(ChaskiDestinations.ORDER_CHAT.replace("{orderId}", Uri.encode(id))) { launchSingleTop = true } },
+                    onOpenDetail = { id ->
                     val previous = navController.previousBackStackEntry
                     if (previous?.destination?.route == ChaskiDestinations.ORDER_DETAIL && previous.arguments?.getString("orderId") == id)
                         navController.popBackStack()
