@@ -66,9 +66,17 @@ class Sender implements NoticeSender {
   async send(token:string,data:NewOrderNotice){this.calls.push({token,data});return this.behavior(token);}
 }
 async function device(uid:string,id=randomUUID(),token=`fictional-${randomUUID()}`){await devices.put(uid,id,{token,bindingVersion:1,platform:"ANDROID"});return {id,token,hash:digest(token)};}
+// The trigger still opens a read-only claim transaction on the same documents; under the emulator's pessimistic
+// locks it may abort ours. Retry ONLY gRPC ABORTED (10) — never a business error — at most 5 times.
+async function settled<T>(run:()=>Promise<T>,tries=5):Promise<T>{
+  for(let i=1;;i++){try{return await run();}catch(error:any){
+    if(error?.code!==10||i>=tries)throw error;console.warn(`emulator ABORTED, retry ${i}`);await new Promise(r=>setTimeout(r,200*i));}}
+}
 async function event(f:Awaited<ReturnType<typeof fixture>>){
   const id=digest(randomUUID());await seedOrder(f.store,f.owner.uid,id);
-  const eventId=orderEventIdFor(id),now=1800000000000;
+  // Year 2100: the real newOrderNotifier (real clock) only sees nextAttemptAt in the future and never claims the event;
+  // only the processor with the injected test clock does (removes a 2027 date bomb and most of the race).
+  const eventId=orderEventIdFor(id),now=4102444800000;
   await db.doc(`order_events/${eventId}`).set({schemaVersion:1,type:"NEW_ORDER",orderId:id,businessId:f.owner.uid,storeId:f.store,
     status:"PENDING",attemptCount:0,nextAttemptAt:Timestamp.fromMillis(now),createdAt:Timestamp.fromMillis(now)});
   return {id:eventId,ref:db.doc(`order_events/${eventId}`),order:db.doc(`food_orders/${id}`),now};
@@ -136,9 +144,11 @@ test("assigned manager still receives while business and store are suspended",as
 });
 test("pending email assignment, unverified identity and disabled accounts cannot receive",async()=>{
   const f=await fixture(false),e=await event(f),sender=new Sender();await device(f.manager.uid);
-  await new OrderEventProcessor(db,auth,sender,()=>e.now).process(e.id);assert.equal(sender.calls.length,0);
+  await settled(()=>new OrderEventProcessor(db,auth,sender,()=>e.now).process(e.id));assert.equal(sender.calls.length,0);
+  assert.equal((await e.ref.get()).data()?.status,"NO_RECIPIENTS");
   const other=await fixture(),second=await event(other);await device(other.manager.uid);await auth.updateUser(other.manager.uid,{disabled:true});
-  await new OrderEventProcessor(db,auth,sender,()=>e.now).process(second.id);assert.equal(sender.calls.length,0);
+  await settled(()=>new OrderEventProcessor(db,auth,sender,()=>second.now).process(second.id));assert.equal(sender.calls.length,0);
+  assert.equal((await second.ref.get()).data()?.status,"NO_RECIPIENTS");
 });
 test("permanent failures and exhausted attempts remain durable without order mutation",async()=>{
   const f=await fixture(),e=await event(f),sender=new Sender();await device(f.manager.uid);sender.behavior=async()=>"PERMANENT_FAILURE";

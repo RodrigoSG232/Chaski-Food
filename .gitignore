@@ -77,3 +77,9 @@ app/google-services.json
 /AGENTS.md
 /CLAUDE.md
 /revision-ux.md
+
+# HU26: manifiestos de evidencias huérfanas (dry-run; contienen UID/orderId reales)
+*.orphan-manifest.json
+
+# N1: respaldos locales de migraciones (contienen UID; nunca a Git)
+*.backup.json
