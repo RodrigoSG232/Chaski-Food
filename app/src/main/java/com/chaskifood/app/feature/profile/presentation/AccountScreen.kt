@@ -89,6 +89,7 @@ fun AccountScreen(
     onOpenAdminAuditLog: () -> Unit = {},
     onOpenAdminPickupIncidents: () -> Unit = {},
     onOpenAdminCollectionReviews: () -> Unit = {},
+    onOpenAdminOrderIncidents: () -> Unit = {},
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: ProfileViewModel = hiltViewModel(),
@@ -117,6 +118,7 @@ fun AccountScreen(
         { authorize { viewModel.checkBeforeSignOut(warn = { unsent = it }) {
             viewModel.signOut { protected -> ProfileViewModel.warnIfUnprotected(context, protected); onSignOut() } } } },
         modifier, onRecoverPurchase, onOpenMyPurchases, onOpenAdminPickupIncidents, onOpenAdminCollectionReviews,
+        onOpenAdminOrderIncidents = onOpenAdminOrderIncidents,
         verification = verification, onResendVerification = verificationModel::resend, onConfirmVerified = verificationModel::confirmVerified)
 }
 
@@ -136,6 +138,7 @@ internal fun AccountContent(
     onOpenMyPurchases: () -> Unit = {},
     onOpenAdminPickupIncidents: () -> Unit = {},
     onOpenAdminCollectionReviews: () -> Unit = {},
+    onOpenAdminOrderIncidents: () -> Unit = {},
     verification: com.chaskifood.app.feature.auth.presentation.EmailVerificationUiState? = null,
     onResendVerification: () -> Unit = {},
     onConfirmVerified: () -> Unit = {},
@@ -258,6 +261,14 @@ internal fun AccountContent(
                 onClick = onOpenAdminCollectionReviews,
             )
 
+            // HU26: general order incidents (buyer/store reports and automatic failed deliveries).
+            AccountMenuItem(
+                icon = Icons.Filled.GppMaybe,
+                title = "Incidencias de pedidos",
+                subtitle = "Revisar, resolver o desestimar reportes con evidencias",
+                titleColor = ChaskiAdminAccent,
+                onClick = onOpenAdminOrderIncidents,
+            )
         }
 
         AccountMenuItem(

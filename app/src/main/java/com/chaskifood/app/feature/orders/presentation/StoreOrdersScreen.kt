@@ -40,7 +40,8 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 @Composable
-fun StoreOrdersScreen(onBack:()->Unit,viewModel:StoreOrdersViewModel=hiltViewModel(),notificationRefresh:String?=null) {
+fun StoreOrdersScreen(onBack:()->Unit,viewModel:StoreOrdersViewModel=hiltViewModel(),notificationRefresh:String?=null,
+    onReport:(orderId:String,status:String)->Unit={_,_->}) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(notificationRefresh){if(notificationRefresh!=null)viewModel.refreshFromNotification()}
     val authorize=LocalProtectedAction.current
@@ -53,7 +54,7 @@ fun StoreOrdersScreen(onBack:()->Unit,viewModel:StoreOrdersViewModel=hiltViewMod
         onSubmitPickupCode={code->authorize{viewModel.submitPickupCode(code)}},
         onRetryPickup={authorize{viewModel.retryPickupVerification()}},
         onDismissPickup=viewModel::dismissPickupVerification,onSnackbarShown=viewModel::snackbarShown,
-        onDismissRiderChange=viewModel::dismissRiderChange)
+        onDismissRiderChange=viewModel::dismissRiderChange,onReport=onReport)
 }
 
 @Composable
@@ -62,7 +63,7 @@ internal fun StoreOrdersContent(state:StoreOrdersUiState,onBack:()->Unit={},onRe
     onStatus:(OrderStatus)->Unit={},onExtend:(String,Int)->Unit={_,_->},onReady:(String)->Unit={},
     onRetryExtension:()->Unit={},onDiscardExtension:()->Unit={},
     onVerifyPickup:(String)->Unit={},onSubmitPickupCode:(String)->Unit={},onRetryPickup:()->Unit={},onDismissPickup:()->Unit={},
-    onSnackbarShown:()->Unit={},onDismissRiderChange:(String)->Unit={}) {
+    onSnackbarShown:()->Unit={},onDismissRiderChange:(String)->Unit={},onReport:(String,String)->Unit={_,_->}) {
     val snackbarHost=remember{SnackbarHostState()}
     LaunchedEffect(state.snackbar){state.snackbar?.let{snackbarHost.showSnackbar(it);onSnackbarShown()}}
     state.pickupDialog?.let{PickupVerificationSheet(it,onSubmitPickupCode,onRetryPickup,onDismissPickup)}
@@ -104,7 +105,7 @@ internal fun StoreOrdersContent(state:StoreOrdersUiState,onBack:()->Unit={},onRe
                             {rejecting=order.orderId},{extending=order.orderId},{onReady(order.orderId)},
                             extending=state.extendingOrderId==order.orderId,
                             riderChanged=order.orderId in state.riderChangedOrderIds,onVerifyPickup={onVerifyPickup(order.orderId)},
-                            onDismissRiderChange={onDismissRiderChange(order.orderId)})
+                            onDismissRiderChange={onDismissRiderChange(order.orderId)},onReport={onReport(order.orderId,order.status.name)})
                     }
                     if(state.loadingMore)item("more-loading"){CircularProgressIndicator()}
                     if(state.nextCursor!=null)item("more"){ChaskiButton("Cargar más",onClick=onMore,enabled=!state.loadingMore,
@@ -117,7 +118,7 @@ internal fun StoreOrdersContent(state:StoreOrdersUiState,onBack:()->Unit={},onRe
 @Composable private fun OrderInboxCard(order:StoreOrderSummary,expanded:Boolean,actionsEnabled:Boolean,onToggle:()->Unit,
     onAccept:()->Unit,onReject:()->Unit,onExtend:()->Unit,onReady:()->Unit,
     extending:Boolean=false,riderChanged:Boolean=false,onVerifyPickup:()->Unit={},
-    onDismissRiderChange:()->Unit={}) {
+    onDismissRiderChange:()->Unit={},onReport:()->Unit={}) {
     val date=remember(order.createdAtEpochMillis){SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.forLanguageTag("es-PE")).apply{
         timeZone=TimeZone.getTimeZone("America/Lima")}.format(Date(order.createdAtEpochMillis))}
     val statusText=when(order.status) {
@@ -204,6 +205,9 @@ internal fun StoreOrdersContent(state:StoreOrdersUiState,onBack:()->Unit={},onRe
                     ChaskiButton("Ampliar tiempo",onClick=onExtend,enabled=actionsEnabled,
                         variant=ChaskiButtonVariant.Outlined)
                 }
+                // HU26: the authorized manager reports a problem of THIS order (server rechecks access and type).
+                if(order.status!=OrderStatus.PENDING_CONFIRMATION)
+                    ChaskiButton("Reportar un problema",onClick=onReport,variant=ChaskiButtonVariant.Outlined)
             }
         }
     }

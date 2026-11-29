@@ -379,6 +379,7 @@ fun ChaskiNavHost(
                     onOpenAdminPickupIncidents = {
                         navController.navigate(ChaskiDestinations.ADMIN_PICKUP_INCIDENTS)
                     },
+                    onOpenAdminOrderIncidents = { navController.navigate(ChaskiDestinations.ADMIN_ORDER_INCIDENTS) },
                     onOpenAdminCollectionReviews = {
                         navController.navigate(ChaskiDestinations.ADMIN_COLLECTION_REVIEWS)
                     },
@@ -472,6 +473,17 @@ fun ChaskiNavHost(
                 com.chaskifood.app.feature.orders.presentation.PickupIncidentsScreen(
                     onBack = { navController.popBackStack() },
                 )
+            }
+            protectedComposable(access, navController, ChaskiDestinations.ADMIN_ORDER_INCIDENTS) {
+                com.chaskifood.app.feature.incidents.presentation.AdminIncidentsScreen(onBack = { navController.popBackStack() })
+            }
+            // HU26: report/consult incidents of one order; storeId present = authorized manager of that store.
+            protectedComposable(access, navController, ChaskiDestinations.ORDER_INCIDENTS, arguments = listOf(
+                navArgument("orderId") { type = NavType.StringType },
+                navArgument("status") { type = NavType.StringType; defaultValue = "" },
+                navArgument("outcome") { type = NavType.StringType; defaultValue = "" },
+                navArgument("storeId") { type = NavType.StringType; defaultValue = "" })) {
+                com.chaskifood.app.feature.incidents.presentation.ReportIncidentScreen(onBack = { navController.popBackStack() })
             }
             protectedComposable(access, navController, ChaskiDestinations.ADMIN_COLLECTION_REVIEWS) {
                 com.chaskifood.app.feature.orders.presentation.CollectionReviewsScreen(
@@ -595,7 +607,9 @@ fun ChaskiNavHost(
             protectedComposable(access, navController, ChaskiDestinations.STORE_ORDERS + "/{businessId}/{storeId}",
                 arguments = listOf(navArgument("businessId") { type = NavType.StringType }, navArgument("storeId") { type = NavType.StringType })) {
                 val notificationRefresh by it.savedStateHandle.getStateFlow<String?>("notificationRefresh",null).collectAsStateWithLifecycle()
-                StoreOrdersScreen(onBack = { navController.popBackStack() },notificationRefresh=notificationRefresh)
+                StoreOrdersScreen(onBack = { navController.popBackStack() },notificationRefresh=notificationRefresh,
+                    onReport = { orderId, status -> navController.navigateToOrderIncidents(orderId, status, null,
+                        it.arguments?.getString("storeId")) })
             }
             protectedComposable(access, navController, ChaskiDestinations.COMMERCIAL_DASHBOARD,
                 arguments = listOf(navArgument("businessId") { type = NavType.StringType })) {
@@ -617,6 +631,7 @@ fun ChaskiNavHost(
                 val notificationRefresh by it.savedStateHandle.getStateFlow<String?>("notificationRefresh",null).collectAsStateWithLifecycle()
                 BuyerOrderDetailScreen(onBack = { navController.popBackStack() },notificationRefresh=notificationRefresh,
                     onTrack = { orderId -> navController.navigateToOrderTracking(orderId) },
+                    onReport = { orderId, status, outcome -> navController.navigateToOrderIncidents(orderId, status, outcome, null) },
                     onRate = { orderId -> navController.navigate(ChaskiDestinations.ORDER_RATING.replace("{orderId}", Uri.encode(orderId))) {
                         launchSingleTop = true } })
             }
@@ -790,4 +805,9 @@ private fun androidx.navigation.NavHostController.navigateToOrderTracking(orderI
 
 private fun androidx.navigation.NavHostController.navigateToOrderDetail(orderId: String) {
     navigate(ChaskiDestinations.ORDER_DETAIL.replace("{orderId}", Uri.encode(orderId))) { launchSingleTop = true }
+}
+
+private fun androidx.navigation.NavHostController.navigateToOrderIncidents(orderId: String, status: String, outcome: String?, storeId: String?) {
+    navigate("order_incidents/${Uri.encode(orderId)}?status=${Uri.encode(status)}&outcome=${Uri.encode(outcome.orEmpty())}" +
+        "&storeId=${Uri.encode(storeId.orEmpty())}") { launchSingleTop = true }
 }

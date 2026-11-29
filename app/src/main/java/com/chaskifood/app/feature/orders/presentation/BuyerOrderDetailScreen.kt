@@ -45,19 +45,21 @@ import com.chaskifood.app.ui.theme.*
 @Composable
 fun BuyerOrderDetailScreen(onBack: () -> Unit, notificationRefresh: String? = null, onTrack: (String) -> Unit = {},
     onRate: (String) -> Unit = {},
+    onReport: (String, String, String?) -> Unit = { _, _, _ -> },
     viewModel: BuyerOrderDetailViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(notificationRefresh) { if (notificationRefresh != null) viewModel.refreshFromNotification() }
     // D-A7: no continuous tracking here; the detail refreshes when shown again (e.g. back from the tracking screen).
     LifecycleResumeEffect(viewModel) { viewModel.refresh(); onPauseOrDispose { } }
-    BuyerOrderDetailContent(state, onBack, onRefresh = viewModel::refresh, onCancel = viewModel::cancel, onTrack = onTrack, onRate = onRate)
+    BuyerOrderDetailContent(state, onBack, onRefresh = viewModel::refresh, onCancel = viewModel::cancel, onTrack = onTrack, onRate = onRate, onReport = onReport)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () -> Unit, onRefresh: () -> Unit,
     onCancel: () -> Unit = {},
-    onTrack: (String) -> Unit = {}, onRate: (String) -> Unit = {}) {
+    onTrack: (String) -> Unit = {}, onRate: (String) -> Unit = {},
+    onReport: (String, String, String?) -> Unit = { _, _, _ -> }) {
     val detail = state.detail
     var confirmCancellation by remember { mutableStateOf(false) }
     if (confirmCancellation) AlertDialog(onDismissRequest = { confirmCancellation = false },
@@ -76,7 +78,7 @@ internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () 
                 state.notFound -> OrdersMessage(Icons.Filled.SearchOff, "No encontramos este pedido",
                     "Puede que no exista o que no pertenezca a esta cuenta.", "Volver a mis pedidos", ChaskiButtonVariant.Outlined, onBack)
                 detail != null -> DetailBody(detail, state.message, state.notice, state.cancelling, onRefresh,
-                    { confirmCancellation = true }, onTrack, onRate)
+                    { confirmCancellation = true }, onTrack, onRate, onReport)
                 state.message != null -> OrdersMessage(Icons.Filled.WifiOff, "No pudimos cargar el pedido", state.message,
                     "Reintentar", ChaskiButtonVariant.Primary, onRefresh)
                 else -> OrdersLoading("Cargando el pedido…")
@@ -88,7 +90,8 @@ internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () 
 @Composable
 private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: String?, cancelling: Boolean,
     onRetry: () -> Unit, onCancel: () -> Unit,
-    onTrack: (String) -> Unit, onRate: (String) -> Unit = {}) {
+    onTrack: (String) -> Unit, onRate: (String) -> Unit = {},
+    onReport: (String, String, String?) -> Unit = { _, _, _ -> }) {
     val summary = detail.summary
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(ChaskiDimens.SpacingLg),
         verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd)) {
@@ -118,6 +121,9 @@ private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: Strin
         if (summary.status in setOf("PENDING_CONFIRMATION", "PREPARING", "READY_FOR_PICKUP", "IN_DELIVERY"))
             item("track") { ChaskiButton("Seguir pedido", onClick = { onTrack(summary.orderId) }) }
         // HU27: the rating screen asks the server for eligibility (window, already rated); here only COMPLETED opens it.
+        // HU26: report or consult incidents; the server decides type/window, the screen only offers the valid ones.
+        item("report") { ChaskiButton("Reportar un problema o ver incidencias", onClick = {
+            onReport(summary.orderId, summary.status, summary.deliveryOutcome) }, variant = ChaskiButtonVariant.Outlined) }
         if (summary.status == "COMPLETED")
             item("rate") { ChaskiButton("Valorar o ver valoración", onClick = { onRate(summary.orderId) },
                 variant = ChaskiButtonVariant.Outlined) }
