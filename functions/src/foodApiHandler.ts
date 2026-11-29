@@ -17,6 +17,8 @@ import { parsePickupUnlockRequest, parsePickupVerificationRequest } from "./orde
 import { RiderActivation } from "./integration/riderActivation";
 import { BuyerOrdersReader } from "./orders/buyerOrdersReader";
 import { OrderCancellationService } from "./orders/orderCancellationService";
+import { OrderRatingService } from "./orders/orderRatingService";
+import { parseRatingRequest } from "./orders/orderRatingPolicy";
 import { OrderService } from "./orders/orderService";
 import { OrderHttpError, parseOrderSubmission } from "./orders/orderRequest";
 import { intentId as validateIntentId } from "./orders/orderModels";
@@ -251,6 +253,34 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
       const trackingPath = /^\/api\/v1\/me\/orders\/([^/]+)\/tracking\/?$/.exec(request.path);
       const myOrderPath = /^\/api\/v1\/me\/orders\/([^/]+)\/?$/.exec(request.path);
       const cancelPath = /^\/api\/v1\/me\/orders\/([^/]+)\/cancel\/?$/.exec(request.path);
+      // HU27: own rating of a COMPLETED order and public store aggregates (never individual ratings or comments).
+      const ratingPath = /^\/api\/v1\/me\/orders\/([^/]+)\/rating\/?$/.exec(request.path);
+      const storeRatingsPath = /^\/api\/v1\/store-ratings\/?$/.test(request.path);
+      if (ratingPath || storeRatingsPath) {
+        const allowed = ratingPath ? ["GET", "POST"] : ["GET"];
+        if (!allowed.includes(request.method)) { response.status(405).set("Allow", allowed.join(", ")).json({error:"METHOD_NOT_ALLOWED"}); return; }
+        try {
+          const app = dependencies.app(runtime), uid = await verifyBuyerToken(getAuth(app), request.get("authorization"));
+          const service = new OrderRatingService(getFirestore(app));
+          if (storeRatingsPath) {
+            const raw = request.query.storeIds;
+            if (typeof raw !== "string" || Object.keys(request.query).length !== 1) throw new OrderHttpError("INVALID_REQUEST", 400);
+            response.status(200).json(await service.storeRatings(raw.split(",")));
+          } else if (request.method === "GET") {
+            if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+            response.status(200).json(await service.get(uid, decodeURIComponent(ratingPath![1])));
+          } else {
+            if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+            response.status(200).json(await service.submit(uid, decodeURIComponent(ratingPath![1]), parseRatingRequest(request.body)));
+          }
+        } catch (error) {
+          if (error instanceof AuthenticationRequired) response.status(401).json({error:"AUTHENTICATION_REQUIRED"});
+          else if (error instanceof OrderHttpError) response.status(error.status).json({error:error.code});
+          else if (error instanceof URIError) response.status(404).json({error:"ORDER_NOT_FOUND"});
+          else response.status(503).json({error:"RATING_UNAVAILABLE"});
+        }
+        return;
+      }
       if (cancelPath) {
         if (request.method !== "POST") { response.status(405).set("Allow","POST").json({error:"METHOD_NOT_ALLOWED"}); return; }
         try {
