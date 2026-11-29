@@ -1,6 +1,7 @@
 package com.chaskifood.app.feature.address.presentation
 
 import androidx.lifecycle.SavedStateHandle
+import com.chaskifood.app.core.network.NetworkStatus
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.chaskifood.app.core.common.ApiResult
@@ -23,7 +24,10 @@ import kotlinx.coroutines.launch
 class AddressViewModel @Inject constructor(
     private val repository: AddressRepository,
     savedStateHandle: SavedStateHandle,
+    networkStatus: NetworkStatus = AssumeOnline,
 ) : ViewModel() {
+    /** Address writes stay online-only (D-D5): without network nothing is sent and the draft is kept. */
+    private var online = true
     private val savedEditor = AddressEditorSavedState(savedStateHandle)
     private var restoredEditor = savedEditor.read()
     private val _uiState = MutableStateFlow(AddressUiState())
@@ -32,6 +36,10 @@ class AddressViewModel @Inject constructor(
     private var operation: Job? = null
     private var generation = 0L
     private var previousBook: AddressBook? = null
+
+    init {
+        viewModelScope.launch { networkStatus.online.collect { online = it } }
+    }
 
     init { observe() }
 
@@ -248,7 +256,8 @@ class AddressViewModel @Inject constructor(
             success = { change(_uiState.value.copy(editor = null, message = "Dirección guardada.")) },
             failure = if (pending.addressId == null)
                 "No pudimos confirmar el alta. Reintenta con los mismos datos para evitar duplicados."
-                else "No se pudo guardar. Tus cambios siguen en el formulario; puedes reintentar.",
+                else "No pudimos confirmar si se guardó. Reintentar envía la misma operación y no la duplica; " +
+                    "si cambias algún dato, se enviará como un cambio nuevo.",
         )
     }
 
@@ -301,6 +310,11 @@ class AddressViewModel @Inject constructor(
         failure: String = "No se pudo completar la operación. Comprueba la conexión y vuelve a intentarlo.",
     ) {
         val owner = _uiState.value.book?.ownerUid ?: return
+        if (!online) {
+            change(_uiState.value.copy(message = "Sin conexión. Necesitas conexión para guardar direcciones; " +
+                "tus cambios siguen en el formulario y no se envió nada."))
+            return
+        }
         val token = generation
         change(_uiState.value.copy(busy = true, message = null))
         operation = viewModelScope.launch {
@@ -334,4 +348,9 @@ class AddressViewModel @Inject constructor(
         is AddressBookState.Error -> source.ownerUid
         else -> null
     }
+}
+
+/** Tests/previews: no connectivity signal means the repository result decides (as before D-D5). */
+private object AssumeOnline : NetworkStatus {
+    override val online: kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.flowOf(true)
 }

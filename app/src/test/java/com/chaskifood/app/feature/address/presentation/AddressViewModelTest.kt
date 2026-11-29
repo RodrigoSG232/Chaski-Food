@@ -124,6 +124,27 @@ class AddressViewModelTest {
         assertNotEquals(repo.operationIds[1], repo.operationIds[2])
     }
 
+    @Test fun `sin conexion no se envia nada, se conserva el borrador y al volver la red se reintenta la misma operacion`() = runTest {
+        val repo = FakeRepository().apply { updateResult = ApiResult.Failure("sin respuesta") }
+        val net = kotlinx.coroutines.flow.MutableStateFlow(true)
+        val vm = AddressViewModel(repo, SavedStateHandle(), object : com.chaskifood.app.core.network.NetworkStatus {
+            override val online = net
+        }).also { store.put((nextKey++).toString(), it) }
+        runCurrent()
+        vm.onAction(AddressAction.Edit("a")); vm.onAction(AddressAction.ChangeText(AddressField.LABEL, "Casa nueva"))
+        vm.onAction(AddressAction.Save); runCurrent() // uncertain result
+        assertTrue(vm.uiState.value.editor!!.attempted)
+        assertTrue(vm.uiState.value.message!!.startsWith("No pudimos confirmar si se guardó"))
+        net.value = false; runCurrent()
+        vm.onAction(AddressAction.Save); runCurrent()
+        assertEquals(1, repo.operationIds.size) // nothing sent offline
+        assertTrue(vm.uiState.value.message!!.startsWith("Sin conexión"))
+        assertEquals("Casa nueva", vm.uiState.value.editor!!.draft.label)
+        net.value = true; runCurrent()
+        vm.onAction(AddressAction.Save); runCurrent()
+        assertEquals(repo.operationIds[0], repo.operationIds[1]) // same operation, same data
+    }
+
     @Test fun `predeterminar reintenta con el mismo id y uno confirmado se libera`() = runTest {
         val repo = FakeRepository().apply { defaultResult = ApiResult.Failure("sin respuesta") }
         val handle = SavedStateHandle()

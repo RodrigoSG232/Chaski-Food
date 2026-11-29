@@ -519,7 +519,9 @@ private fun AddressDialogs(state: AddressUiState, onAction: (AddressAction) -> U
         AlertDialog(
             onDismissRequest = { onAction(AddressAction.CloseDialog) }, containerColor = ChaskiSurface,
             title = { Text(stringResource(R.string.address_discard_title)) },
-            text = { Text(stringResource(R.string.address_discard_body)) },
+            // D-D5: after an uncertain update we cannot promise that discarding reverts anything on the server.
+            text = { Text(stringResource(if (state.editor?.attempted == true) R.string.address_discard_uncertain_body
+                else R.string.address_discard_body)) },
             confirmButton = {
                 TextButton(onClick = {
                     onAction(AddressAction.Discard)
