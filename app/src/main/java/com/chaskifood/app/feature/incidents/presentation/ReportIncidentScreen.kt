@@ -20,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -59,11 +58,16 @@ fun ReportIncidentScreen(onBack: () -> Unit, viewModel: ReportIncidentViewModel 
                 }
                 OutlinedTextField(state.description, viewModel::describe, Modifier.fillMaxWidth(), minLines = 3,
                     label = { Text("Describe lo ocurrido ($MIN_INCIDENT_DESCRIPTION a $MAX_INCIDENT_DESCRIPTION caracteres)") })
-                Text("Fotos (opcional, hasta $MAX_INCIDENT_PHOTOS)", fontWeight = FontWeight.SemiBold)
-                state.photos.forEach { photo -> PhotoRow(photo, onExclude = { viewModel.exclude(photo.slot) }, onRemove = { viewModel.removeReady(photo.slot) }) }
-                if (state.photos.size < MAX_INCIDENT_PHOTOS && !state.sending)
-                    ChaskiButton("Agregar foto", onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        variant = ChaskiButtonVariant.Outlined)
+                if (state.evidenceEnabled) {
+                    Text("Fotos (opcional, hasta $MAX_INCIDENT_PHOTOS)", fontWeight = FontWeight.SemiBold)
+                    state.photos.forEach { photo -> PhotoRow(photo, onExclude = { viewModel.exclude(photo.slot) }, onRemove = { viewModel.removeReady(photo.slot) }) }
+                    if (state.photos.size < MAX_INCIDENT_PHOTOS && !state.sending)
+                        ChaskiButton("Agregar foto", onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            variant = ChaskiButtonVariant.Outlined)
+                } else if (!state.loading) {
+                    Text("Por ahora los reportes se envían sin fotos.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 ChaskiButton(when { state.sending -> "Enviando…"; state.uncertain -> "Reintentar envío"; else -> "Enviar reporte" },
                     onClick = viewModel::send, enabled = state.canSend || (state.failedPhotos.isNotEmpty() && !state.sending && !state.uploading))
             }
@@ -73,24 +77,25 @@ fun ReportIncidentScreen(onBack: () -> Unit, viewModel: ReportIncidentViewModel 
 
 @Composable
 private fun PhotoRow(photo: PhotoItem, onExclude: () -> Unit, onRemove: () -> Unit) {
-    Column(Modifier.fillMaxWidth().border(1.dp, Color(0xFFE0E0E0), RoundedCornerShape(8.dp)).padding(12.dp)) {
+    Column(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)).padding(12.dp)) {
         Text("Foto ${photo.slot} · ${"%.1f".format(photo.bytes.size / 1_048_576f)} MB", fontWeight = FontWeight.SemiBold)
         when (photo.state) {
             PhotoState.READY -> TextButton(onClick = onRemove) { Text("Quitar") }
-            PhotoState.UPLOADING -> LinearProgressIndicator(progress = { photo.progress }, modifier = Modifier.fillMaxWidth())
-            PhotoState.UPLOADED -> Text("Subida", color = Color(0xFF1B5E20))
+            // One request per photo: indeterminate progress while it is being sent.
+            PhotoState.UPLOADING -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            PhotoState.UPLOADED -> Text("Subida", color = MaterialTheme.colorScheme.primary)
             PhotoState.FAILED -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("No subida", color = Color(0xFF8B1A1A)); Spacer(Modifier.weight(1f))
+                Text("No subida", color = MaterialTheme.colorScheme.error); Spacer(Modifier.weight(1f))
                 TextButton(onClick = onExclude) { Text("Enviar sin esta foto") }
             }
-            PhotoState.EXCLUDED -> Text("Excluida de este reporte", color = Color(0xFF757575))
+            PhotoState.EXCLUDED -> Text("Excluida de este reporte", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
 internal fun IncidentRow(incident: Incident) {
-    Column(Modifier.fillMaxWidth().border(1.dp, Color(0xFFE0E0E0), RoundedCornerShape(8.dp)).padding(12.dp),
+    Column(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(incident.type.label, fontWeight = FontWeight.SemiBold)
         Text(incident.status.label + if (incident.reporterRole == ReporterRole.SYSTEM) " · registrada automáticamente" else "",
@@ -101,6 +106,7 @@ internal fun IncidentRow(incident: Incident) {
 
 @Composable
 internal fun Banner(text: String, ok: Boolean) {
-    Text(text, Modifier.fillMaxWidth().background(if (ok) Color(0xFFE7F5EC) else Color(0xFFFFF4E5), RoundedCornerShape(8.dp)).padding(12.dp),
-        color = if (ok) Color(0xFF1B5E20) else Color(0xFF5D3200))
+    val colors = MaterialTheme.colorScheme
+    Text(text, Modifier.fillMaxWidth().background(if (ok) colors.primaryContainer else colors.errorContainer, RoundedCornerShape(8.dp))
+        .padding(12.dp), color = if (ok) colors.onPrimaryContainer else colors.onErrorContainer)
 }

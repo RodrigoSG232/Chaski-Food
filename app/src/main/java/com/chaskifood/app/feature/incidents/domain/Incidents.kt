@@ -45,7 +45,17 @@ const val MIN_INCIDENT_DESCRIPTION = 10
 const val MAX_INCIDENT_DESCRIPTION = 500
 const val MAX_INCIDENT_PHOTOS = 3
 
-data class UploadPermit(val permitId: String, val pathPrefix: String, val expiresAtEpochMillis: Long)
+/** Permit for up to [MAX_INCIDENT_PHOTOS] photos of ONE report attempt. The client never learns a Storage path. */
+data class UploadPermit(val permitId: String, val expiresAtEpochMillis: Long)
+
+/** Incidents of the order plus whether the backend currently accepts photos (CHASKI_INCIDENT_EVIDENCE). */
+data class IncidentList(val incidents: List<Incident>, val evidenceEnabled: Boolean)
+
+/** Server confirmation of a stored photo: its slot and the SHA-256 the server computed over the bytes it wrote. */
+data class UploadedEvidence(val slot: String, val sha256: String)
+
+/** Refusal code foodApi uses while incident photos are switched off (reports without photos keep working). */
+const val EVIDENCE_DISABLED = "EVIDENCE_DISABLED"
 
 sealed interface IncidentResult<out T> {
     data class Ok<T>(val value: T) : IncidentResult<T>
@@ -62,15 +72,18 @@ data class IncidentReport(val operationId: String, val type: IncidentType, val d
     val permitId: String?, val slots: List<String>)
 
 interface IncidentRepository {
-    suspend fun list(reporter: IncidentReporter, orderId: String): IncidentResult<List<Incident>>
+    suspend fun list(reporter: IncidentReporter, orderId: String): IncidentResult<IncidentList>
     suspend fun permit(reporter: IncidentReporter, orderId: String, permitId: String): IncidentResult<UploadPermit>
     suspend fun report(reporter: IncidentReporter, orderId: String, report: IncidentReport): IncidentResult<Incident>
 }
 
-/** Photo upload into a permit slot (Firebase Storage SDK, create-only). */
+/**
+ * Photo upload through foodApi (option B): one raw image/jpeg per request into a permit slot; the server writes it
+ * privately. Idempotent by content: re-sending the SAME bytes after a lost response returns the stored result; a
+ * different photo in a taken slot is refused (EVIDENCE_SLOT_TAKEN).
+ */
 interface EvidenceUploader {
-    /** true when the slot holds the photo (uploaded now or already present from an earlier attempt). */
-    suspend fun upload(permit: UploadPermit, slot: String, jpeg: ByteArray, onProgress: (Float) -> Unit): Boolean
+    suspend fun upload(reporter: IncidentReporter, orderId: String, permitId: String, slot: String, jpeg: ByteArray): IncidentResult<UploadedEvidence>
 }
 
 sealed interface AdminIncidentsResult {

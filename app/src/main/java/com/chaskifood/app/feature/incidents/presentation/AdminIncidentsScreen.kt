@@ -10,12 +10,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -85,8 +86,14 @@ class AdminIncidentsViewModel @Inject constructor(private val repository: AdminI
 @Composable
 fun AdminIncidentsScreen(onBack: () -> Unit, viewModel: AdminIncidentsViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var pending by remember { mutableStateOf<Pair<Incident, IncidentAction>?>(null) }
-    var note by remember { mutableStateOf("") }
+    // Saveable (rotation / process death): the dialog target is kept as ids, the incident is looked up in the current list.
+    var pendingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingAction by rememberSaveable { mutableStateOf<String?>(null) }
+    var note by rememberSaveable { mutableStateOf("") }
+    val pending = pendingId?.let { id -> state.incidents.firstOrNull { it.incidentId == id } }
+        ?.let { incident -> IncidentAction.entries.firstOrNull { it.name == pendingAction }?.let { incident to it } }
+    fun ask(incident: Incident, action: IncidentAction) { pendingId = incident.incidentId; pendingAction = action.name; note = "" }
+    fun close() { pendingId = null; pendingAction = null }
     Column(Modifier.fillMaxSize().background(ChaskiBackground)) {
         ChaskiAppBar(title = "Incidencias de pedidos", onBackClick = onBack)
         Row(Modifier.padding(horizontal = ChaskiDimens.ScreenPadding), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -99,7 +106,7 @@ fun AdminIncidentsScreen(onBack: () -> Unit, viewModel: AdminIncidentsViewModel 
             Text("No hay incidencias en esta vista.", Modifier.padding(ChaskiDimens.ScreenPadding))
         LazyColumn(contentPadding = PaddingValues(ChaskiDimens.ScreenPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(state.incidents, key = { it.incidentId }) { incident ->
-                Column(Modifier.fillMaxWidth().border(1.dp, Color(0xFFE0E0E0), RoundedCornerShape(8.dp)).padding(12.dp),
+                Column(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("${incident.type.label} · ${incident.reporterRole.name.lowercase()}", fontWeight = FontWeight.SemiBold)
                     Text("Pedido ${incident.orderId.take(8).uppercase()} · ${incident.status.label}")
@@ -115,10 +122,10 @@ fun AdminIncidentsScreen(onBack: () -> Unit, viewModel: AdminIncidentsViewModel 
                     if (incident.status == IncidentStatus.OPEN || incident.status == IncidentStatus.IN_REVIEW) {
                         val busy = state.busyId == incident.incidentId
                         if (incident.status == IncidentStatus.OPEN)
-                            ChaskiButton("Marcar en revisión", onClick = { pending = incident to IncidentAction.START_REVIEW; note = "" }, enabled = !busy,
+                            ChaskiButton("Marcar en revisión", onClick = { ask(incident, IncidentAction.START_REVIEW) }, enabled = !busy,
                                 variant = ChaskiButtonVariant.Outlined)
-                        ChaskiButton("Resolver", onClick = { pending = incident to IncidentAction.RESOLVE; note = "" }, enabled = !busy)
-                        ChaskiButton("Desestimar", onClick = { pending = incident to IncidentAction.DISMISS; note = "" }, enabled = !busy,
+                        ChaskiButton("Resolver", onClick = { ask(incident, IncidentAction.RESOLVE) }, enabled = !busy)
+                        ChaskiButton("Desestimar", onClick = { ask(incident, IncidentAction.DISMISS) }, enabled = !busy,
                             variant = ChaskiButtonVariant.Outlined)
                     }
                 }
@@ -126,13 +133,13 @@ fun AdminIncidentsScreen(onBack: () -> Unit, viewModel: AdminIncidentsViewModel 
         }
     }
     pending?.let { (incident, action) ->
-        AlertDialog(onDismissRequest = { pending = null },
+        AlertDialog(onDismissRequest = { close() },
             title = { Text(when (action) { IncidentAction.START_REVIEW -> "Marcar en revisión"; IncidentAction.RESOLVE -> "Resolver incidencia"
                 IncidentAction.DISMISS -> "Desestimar incidencia" }) },
             text = { Column { Text("La nota queda en el historial con tu usuario y la fecha. No genera cobros ni devoluciones.")
                 OutlinedTextField(note, { if (it.length <= 300) note = it }, label = { Text("Nota (5 a 300 caracteres)") }) } },
             confirmButton = { TextButton(enabled = note.trim().length in 5..300, onClick = {
-                viewModel.act(incident, action, note); pending = null }) { Text("Confirmar") } },
-            dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancelar") } })
+                viewModel.act(incident, action, note); close() }) { Text("Confirmar") } },
+            dismissButton = { TextButton(onClick = { close() }) { Text("Cancelar") } })
     }
 }

@@ -5,7 +5,7 @@ import { createFoodApiHandler } from "../src/foodApiHandler";
 import { resolveRuntimeEnvironment } from "../src/runtimeEnvironment";
 import { RiderActivation } from "../src/integration/riderActivation";
 
-export function connectedHttp(app: App, riderActivation?: RiderActivation, deliveryChat = false) {
+export function connectedHttp(app: App, riderActivation?: RiderActivation, deliveryChat = false, incidentEvidence = false) {
   assert.equal(app.options.projectId, "demo-chaski-hu15");
   assert.equal(process.env.FIRESTORE_EMULATOR_HOST, "127.0.0.1:8089");
   assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, "127.0.0.1:9099");
@@ -15,6 +15,7 @@ export function connectedHttp(app: App, riderActivation?: RiderActivation, deliv
     routeReader: () => { throw new Error("REAL_ROUTE_FORBIDDEN_IN_CONNECTED_TEST"); },
     ...(riderActivation ? { riderActivation: () => riderActivation } : {}),
     deliveryChat: () => deliveryChat,
+    incidentEvidence: () => incidentEvidence,
   });
   return async (token: string | undefined, route: string, body?: unknown, method?: string) => {
     const url = new URL(`http://localhost/api/v1${route}`);
@@ -22,8 +23,11 @@ export function connectedHttp(app: App, riderActivation?: RiderActivation, deliv
     const response = { set() { return this; }, status(value: number) { result.status = value; return this; },
       json(value: Record<string, any>) { result.body = value; return this; }, end() { return this; },
       send(value: Buffer) { result.body = { bytes: value.length }; return this; } };
-    const request = { path: url.pathname, method: method ?? (body === undefined ? "GET" : "POST"), body,
-      query: Object.fromEntries(url.searchParams), get: () => token ? `Bearer ${token}` : undefined };
+    // A Buffer body is sent like Functions delivers a raw upload: rawBody + Content-Type image/jpeg.
+    const raw = Buffer.isBuffer(body);
+    const request = { path: url.pathname, method: method ?? (body === undefined ? "GET" : "POST"), body, rawBody: raw ? body : undefined,
+      query: Object.fromEntries(url.searchParams), get: (name: string) => name.toLowerCase() === "content-type"
+        ? (raw ? "image/jpeg" : "application/json") : token ? `Bearer ${token}` : undefined };
     await handler(request as unknown as Parameters<typeof handler>[0], response as unknown as Parameters<typeof handler>[1]);
     return result;
   };

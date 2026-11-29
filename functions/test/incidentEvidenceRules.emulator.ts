@@ -4,10 +4,12 @@ import { createHash } from "node:crypto";
 import { initializeApp, deleteApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
+import { getStorage } from "firebase-admin/storage";
 import { randomUUID } from "node:crypto";
 
 process.env.FIRESTORE_EMULATOR_HOST = "127.0.0.1:8089";
 process.env.FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9099";
+process.env.FIREBASE_STORAGE_EMULATOR_HOST = "127.0.0.1:9199";
 const app = initializeApp({ projectId: "demo-chaski-hu15" }, "hu26-storage-rules");
 const db = getFirestore(app), auth = getAuth(app);
 const bucket = "demo-chaski-hu15.appspot.com";
@@ -44,22 +46,30 @@ async function permit(uid: string, orderId: string, expiresInMs = 600_000, statu
   return id;
 }
 
-test("HU26 rules: writes only inside an ACTIVE unexpired permit of the same user and order; 3 create-only JPEG slots", async () => {
-  const buyer = await actor(), other = await actor(), mine = await order("mine", buyer.uid), theirs = await order("theirs", other.uid);
-  const p = await permit(buyer.uid, mine);
-  const path = (uid: string, orderId: string, permitId: string, slot: string) => `incident_evidence/${uid}/${orderId}/${permitId}/${slot}`;
-  assert.equal(await upload(buyer, path(buyer.uid, mine, p, "1")), 200);
-  assert.equal(await upload(buyer, path(buyer.uid, mine, p, "1")), 403, "no overwrite of a slot");
-  assert.equal(await upload(buyer, path(buyer.uid, mine, p, "4")), 403, "a fourth photo has no slot");
-  assert.equal(await upload(buyer, path(buyer.uid, mine, randomUUID(), "1")), 403, "an invented permit");
-  assert.equal(await upload(buyer, path(buyer.uid, theirs, p, "2")), 403, "permit of another order");
-  assert.equal(await upload(other, path(other.uid, mine, p, "2")), 403, "permit of another user");
-  assert.equal(await upload(buyer, path(buyer.uid, mine, await permit(buyer.uid, mine, -1000), "1")), 403, "expired permit");
-  assert.equal(await upload(buyer, path(buyer.uid, mine, await permit(buyer.uid, mine, 600_000, "CONSUMED"), "1")), 403, "consumed permit");
-  assert.equal(await upload(buyer, path(buyer.uid, mine, p, "2"), jpeg, "image/png"), 403, "JPEG only");
-  assert.equal(await upload(buyer, path(buyer.uid, mine, p, "3"), Buffer.alloc(5 * 1024 * 1024 + 1)), 403, "5 MB limit");
-  assert.equal(await read(buyer, path(buyer.uid, mine, p, "1")), 200);
-  assert.equal(await read(other, path(buyer.uid, mine, p, "1")), 403, "evidence is private");
+async function metadataStatus(a: Actor, path: string) {
+  return (await fetch(`http://127.0.0.1:9199/v0/b/${bucket}/o/${encodeURIComponent(path)}`,
+    { headers: { Authorization: `Bearer ${a.token}` } })).status;
+}
+async function listStatus(a: Actor, prefixPath: string) {
+  return (await fetch(`http://127.0.0.1:9199/v0/b/${bucket}/o?prefix=${encodeURIComponent(prefixPath)}`,
+    { headers: { Authorization: `Bearer ${a.token}` } })).status;
+}
+async function deleteStatus(a: Actor, path: string) {
+  return (await fetch(`http://127.0.0.1:9199/v0/b/${bucket}/o/${encodeURIComponent(path)}`,
+    { method: "DELETE", headers: { Authorization: `Bearer ${a.token}` } })).status;
+}
+
+test("HU26 option B rules: clients never create, overwrite, read, list or delete incident evidence, even with a usable permit", async () => {
+  const buyer = await actor(), mine = await order("mine", buyer.uid), p = await permit(buyer.uid, mine);
+  const slot = `incident_evidence/${buyer.uid}/${mine}/${p}/1`;
+  assert.equal(await upload(buyer, slot), 403, "an ACTIVE, unexpired permit no longer allows client writes");
+  // An object written by the server (Admin SDK) stays invisible and immutable for its own uploader.
+  await getStorage(app).bucket(bucket).file(slot).save(jpeg, { contentType: "image/jpeg", metadata: { metadata: { sha256: "x" } } });
+  assert.equal(await upload(buyer, slot), 403, "no overwrite");
+  assert.equal(await metadataStatus(buyer, slot), 403, "no metadata read");
+  assert.equal(await read(buyer, slot), 403, "no media read");
+  assert.equal(await listStatus(buyer, `incident_evidence/${buyer.uid}/`), 403, "no listing");
+  assert.equal(await deleteStatus(buyer, slot), 403, "no delete");
 });
 
 test("regression: catalog images still require the approved business owner", async () => {

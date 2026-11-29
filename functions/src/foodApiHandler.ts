@@ -41,6 +41,7 @@ import { InconsistentData } from "./eligibility/storeEligibilityPolicy";
 import { checkStoreEligibility } from "./eligibility/storeEligibilityService";
 import { createDeliveryQuote, QuoteError } from "./delivery/deliveryQuoteService";
 import { parseDeliveryQuoteRequest } from "./delivery/deliveryQuoteRequest";
+import { buyerContactFromProfile } from "./orders/buyerContact";
 import { RouteReader } from "./delivery/routeReader";
 import { RuntimeEnvironment, routeSourceForRuntime } from "./runtimeEnvironment";
 
@@ -52,6 +53,8 @@ export interface FoodApiDependencies {
   riderActivation?: () => RiderActivation;
   /** HU25: explicit activation of the delivery chat (DISABLED by default). */
   deliveryChat?: () => boolean;
+  /** HU26: incident photos (CHASKI_INCIDENT_EVIDENCE). DISABLED by default; reports without photos always work. */
+  incidentEvidence?: () => boolean;
   routeReader(runtime: RuntimeEnvironment): { reader: RouteReader };
 }
 /** Same authoritative services in LOCAL and CLOUD; tests inject only platform boundaries. */
@@ -182,14 +185,33 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
       const buyerPermitPath = /^\/api\/v1\/me\/orders\/([^/]+)\/incident-uploads\/?$/.exec(request.path);
       const storePermitPath = /^\/api\/v1\/stores\/([^/]+)\/orders\/([^/]+)\/incident-uploads\/?$/.exec(request.path);
       const adminEvidencePath = /^\/api\/v1\/admin\/order-incidents\/([^/]+)\/([^/]+)\/evidence\/([^/]+)\/?$/.exec(request.path);
-      if (buyerPermitPath || storePermitPath || adminEvidencePath) {
-        const expected = adminEvidencePath ? "GET" : "POST";
+      // One photo per request, raw image/jpeg body (no base64, no JSON, no client metadata); the server writes it privately.
+      const buyerUploadPath = /^\/api\/v1\/me\/orders\/([^/]+)\/incident-uploads\/([^/]+)\/slots\/([^/]+)\/?$/.exec(request.path);
+      const storeUploadPath = /^\/api\/v1\/stores\/([^/]+)\/orders\/([^/]+)\/incident-uploads\/([^/]+)\/slots\/([^/]+)\/?$/.exec(request.path);
+      if (buyerPermitPath || storePermitPath || adminEvidencePath || buyerUploadPath || storeUploadPath) {
+        const expected = adminEvidencePath ? "GET" : buyerUploadPath || storeUploadPath ? "PUT" : "POST";
         if (request.method !== expected) { response.status(405).set("Allow", expected).json({ error: "METHOD_NOT_ALLOWED" }); return; }
         try {
           if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+          // Effective switch: permits and uploads are refused while photos are disabled (admin viewing stays available).
+          if (!adminEvidencePath && !(dependencies.incidentEvidence?.() ?? false)) throw new OrderHttpError("EVIDENCE_DISABLED", 403);
           const app = dependencies.app(runtime), auth = getAuth(app);
-          const service = new OrderIncidentService(getFirestore(app), auth, new StorageEvidenceVerifier(app));
-          if (buyerPermitPath) {
+          const storage = new StorageEvidenceVerifier(app);
+          const service = new OrderIncidentService(getFirestore(app), auth, storage, Date.now, storage);
+          // Functions keeps the exact received bytes in rawBody; express.raw also leaves a Buffer in body for image/jpeg.
+          const rawBody = () => (request as { rawBody?: unknown }).rawBody ?? request.body;
+          if (buyerUploadPath) {
+            const uid = await verifyBuyerToken(auth, request.get("authorization"));
+            response.status(200).set("Cache-Control", "no-store").json(await service.uploadEvidence({ role: "BUYER", uid }, null,
+              decodeURIComponent(buyerUploadPath[1]), decodeURIComponent(buyerUploadPath[2]), decodeURIComponent(buyerUploadPath[3]),
+              request.get("content-type"), rawBody()));
+          } else if (storeUploadPath) {
+            const actor = await verifyCommercialIdentity(auth, request.get("authorization"));
+            response.status(200).set("Cache-Control", "no-store").json(await service.uploadEvidence(
+              { role: "STORE", uid: actor.uid, storeId: decodeURIComponent(storeUploadPath[1]) }, actor,
+              decodeURIComponent(storeUploadPath[2]), decodeURIComponent(storeUploadPath[3]), decodeURIComponent(storeUploadPath[4]),
+              request.get("content-type"), rawBody()));
+          } else if (buyerPermitPath) {
             const uid = await verifyBuyerToken(auth, request.get("authorization"));
             response.status(200).json(await service.createPermit({ role: "BUYER", uid }, null,
               decodeURIComponent(buyerPermitPath[1]), parsePermitRequest(request.body).permitId));
@@ -226,20 +248,28 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
         try {
           const app = dependencies.app(runtime), auth = getAuth(app);
           const service = new OrderIncidentService(getFirestore(app), auth, new StorageEvidenceVerifier(app));
+          // HU26: the client learns whether photos are enabled from the list; a report WITH photos is refused while disabled.
+          const evidenceEnabled = dependencies.incidentEvidence?.() ?? false;
+          const listed = async (result: Promise<Record<string, unknown>>) => ({ ...(await result), evidenceEnabled });
+          const incidentRequest = (body: unknown) => {
+            const parsed = parseIncidentRequest(body);
+            if (!evidenceEnabled && parsed.evidenceSlots.length) throw new OrderHttpError("EVIDENCE_DISABLED", 403);
+            return parsed;
+          };
           if (buyerIncidentsPath) {
             if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
             const uid = await verifyBuyerToken(auth, request.get("authorization"));
             const reporter = { role: "BUYER" as const, uid }, orderId = decodeURIComponent(buyerIncidentsPath[1]);
-            response.status(200).json(request.method === "GET" ? await service.list(reporter, null, orderId)
-              : await service.report(reporter, null, orderId, parseIncidentRequest(request.body)));
+            response.status(200).json(request.method === "GET" ? await listed(service.list(reporter, null, orderId))
+              : await service.report(reporter, null, orderId, incidentRequest(request.body)));
           } else {
             const actor = await verifyCommercialIdentity(auth, request.get("authorization"));
             if (storeIncidentsPath) {
               if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
               const reporter = { role: "STORE" as const, uid: actor.uid, storeId: decodeURIComponent(storeIncidentsPath[1]) };
               const orderId = decodeURIComponent(storeIncidentsPath[2]);
-              response.status(200).json(request.method === "GET" ? await service.list(reporter, actor, orderId)
-                : await service.report(reporter, actor, orderId, parseIncidentRequest(request.body)));
+              response.status(200).json(request.method === "GET" ? await listed(service.list(reporter, actor, orderId))
+                : await service.report(reporter, actor, orderId, incidentRequest(request.body)));
             } else if (adminIncidentsPath) {
               const keys = Object.keys(request.query);
               if (keys.some(k => k !== "status")) throw new OrderHttpError("INVALID_REQUEST", 400);
@@ -486,7 +516,9 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
         response.set("X-Quote-Firestore-Reads", String(firestoreReads));
         response.set("X-Route-Source", source);
         response.set("X-Quote-Reused", String(reused));
-        response.status(200).json(quote);
+        // HU03: contacto del perfil normalizado para que la revisión congele lo mismo que createOrder comparará.
+        const profile = (await getFirestore(app).doc(`users/${uid}`).get()).data();
+        response.status(200).json({ ...quote, buyer: buyerContactFromProfile(profile) });
         return;
       }
       const match = /^\/api\/v1\/stores\/([^/]+)\/purchase-eligibility\/?$/.exec(request.path);

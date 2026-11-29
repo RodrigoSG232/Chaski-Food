@@ -31,32 +31,11 @@ service firebase.storage {
       allow delete: if approvedOwner(businessId);
     }
 
-    // HU26 (option B): private incident evidence, written only inside an ACTIVE, unexpired upload permit issued by
-    // foodApi for this user and order (one firestore.get: the Storage Rules limit is 2 per request). Three create-only
-    // slots per permit; no overwrite (resource == null), no delete, no public read. The backend revalidates everything.
-    match /incident_evidence/{uid}/{orderId}/{permitId}/{slot} {
-      allow read: if signedIn() && request.auth.uid == uid;
-      allow create: if signedIn() && request.auth.uid == uid
-        && resource == null
-        && slot in ['1', '2', '3']
-        && validJpeg()
-        && permitAllows(permitId, uid, orderId);
-      allow update, delete: if false;
-    }
-
-    function permitAllows(permitId, uid, orderId) {
-      let permit = firestore.get(/databases/(default)/documents/incident_upload_permits/$(permitId)).data;
-      return permit.uid == uid && permit.orderId == orderId && permit.status == 'ACTIVE' && permit.expiresAt > request.time
-        && (permit.role == 'BUYER' || managerStillAuthorized(permit, uid));
-    }
-
-    // HU34 immediate revocation also applies to uploads: the SAME store_managers assignment that issued the permit must
-    // still be VERIFIED, bound to this user and include the store (REVOKE, urgent REVOKE, ASSIGN without the store and
-    // unbinding all fail here). Second and last cross-service call (Storage Rules limit: 2). An upload already accepted
-    // before the revocation cannot be interrupted; it can never be linked (the report re-checks authorization).
-    function managerStillAuthorized(permit, uid) {
-      let assignment = firestore.get(/databases/(default)/documents/store_managers/$(permit.assignmentId)).data;
-      return assignment.bindingState == 'VERIFIED' && assignment.boundUid == uid && permit.storeId in assignment.assignedStoreIds;
+    // HU26 (option B, server upload): incident evidence is written ONLY by foodApi with the Admin SDK (which bypasses
+    // these rules) and read only by the admin through foodApi. Clients can neither create, overwrite, delete, read nor
+    // list anything under incident_evidence/ (no Firestore lookups needed here anymore).
+    match /incident_evidence/{allPaths=**} {
+      allow read, write: if false;
     }
 
     match /{allPaths=**} {

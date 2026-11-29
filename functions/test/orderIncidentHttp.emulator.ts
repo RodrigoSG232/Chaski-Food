@@ -12,7 +12,8 @@ process.env.FIRESTORE_EMULATOR_HOST = "127.0.0.1:8089";
 process.env.FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9099";
 process.env.FIREBASE_STORAGE_EMULATOR_HOST = "127.0.0.1:9199";
 const app = initializeApp({ projectId: "demo-chaski-hu15", storageBucket: "demo-chaski-hu15.appspot.com" }, "hu26-incident-tests");
-const db = getFirestore(app), auth = getAuth(app), http = connectedHttp(app);
+const db = getFirestore(app), auth = getAuth(app), http = connectedHttp(app, undefined, false, true);
+const disabledHttp = connectedHttp(app);
 const prefix = `incident-${Date.now()}`; let n = 0;
 const id = (key: string) => createHash("sha256").update(`${prefix}:${key}`).digest("hex");
 type Actor = { uid: string; token: string };
@@ -78,10 +79,18 @@ test("upload permits: per report, stable retry, bounded generation; photos link 
   assert.equal(first.status, 200); assert.equal(again.body.permitId, permitId); // stable retry, same permit
   assert.equal((await http(other.token, `/me/orders/${await seed("other-order", other.uid, "COMPLETED", "SUCCESS")}/incident-uploads`,
     { permitId }, "POST")).body.error, "IDEMPOTENCY_CONFLICT"); // a permit id never moves to another user/order
-  const file = (slot: string) => `${first.body.pathPrefix}/${slot}`;
-  await bucket.file(file("1")).save(jpeg, { contentType: "image/jpeg" });
-  await bucket.file(file("2")).save(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from("renamed text")]), { contentType: "image/jpeg" });
-  assert.equal((await http(buyer.token, path, report({ evidence: { permitId, slots: ["2"] } }), "POST")).body.error, "EVIDENCE_INVALID");
+  const put = (p: string, slot: string, body: Buffer, who = buyer) => http(who.token, `${permitPath}/${p}/slots/${slot}`, body, "PUT");
+  const up = await put(permitId, "1", jpeg);
+  assert.equal(up.status, 200); assert.equal(JSON.stringify(up.body).includes("incident_evidence"), false);
+  assert.equal((await put(permitId, "1", jpeg)).body.generation, up.body.generation, "lost-response retry: same result by hash");
+  assert.equal((await put(permitId, "1", Buffer.concat([jpeg.subarray(0, -2), Buffer.from([0, 0xff, 0xd9])]))).body.error,
+    "EVIDENCE_SLOT_TAKEN", "a different photo never overwrites");
+  assert.equal((await put(permitId, "2", Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from("renamed text")]))).body.error,
+    "EVIDENCE_INVALID");
+  assert.equal((await put(permitId, "2", jpeg, other)).status, 404, "another buyer cannot use the permit");
+  // An object NOT written by foodApi (no server SHA-256), e.g. placed by an admin tool, is never linked.
+  await bucket.file(`incident_evidence/${buyer.uid}/${orderId}/${permitId}/3`).save(jpeg, { contentType: "image/jpeg" });
+  assert.equal((await http(buyer.token, path, report({ evidence: { permitId, slots: ["3"] } }), "POST")).body.error, "EVIDENCE_INVALID");
   const ok = await http(buyer.token, path, report({ evidence: { permitId, slots: ["1"] } }), "POST");
   assert.equal(ok.status, 200); assert.equal(ok.body.incident.evidenceCount, 1);
   const stored = (await db.doc(`food_orders/${orderId}/incidents/${ok.body.incident.incidentId}`).get()).get("evidence");
@@ -91,7 +100,7 @@ test("upload permits: per report, stable retry, bounded generation; photos link 
   assert.equal((await http(buyer.token, path, report({ type: "DAMAGED_ORDER", evidence: { permitId, slots: ["1"] } }), "POST")).body.error,
     "UPLOAD_PERMIT_EXPIRED");
   const second = await http(buyer.token, permitPath, { permitId: randomUUID() }, "POST");
-  await bucket.file(`${second.body.pathPrefix}/1`).save(jpeg, { contentType: "image/jpeg" });
+  assert.equal((await put(second.body.permitId, "1", jpeg)).status, 200);
   assert.equal((await http(buyer.token, path, report({ type: "DAMAGED_ORDER", evidence: { permitId: second.body.permitId, slots: ["1"] } }),
     "POST")).status, 200); // second incident of the same order, with its own photos
   // Generation is bounded: at most 2 active permits at a time and 6 per user and order.
@@ -109,7 +118,8 @@ test("an expired permit cannot be used to link photos", async () => {
   const buyer = await actor(), orderId = await seed("expired-permit", buyer.uid, "COMPLETED", "SUCCESS"), permitId = randomUUID();
   await http(buyer.token, `/me/orders/${orderId}/incident-uploads`, { permitId }, "POST");
   await db.doc(`incident_upload_permits/${permitId}`).update({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
-  await getStorage(app).bucket().file(`incident_evidence/${buyer.uid}/${orderId}/${permitId}/1`).save(jpeg, { contentType: "image/jpeg" });
+  assert.equal((await http(buyer.token, `/me/orders/${orderId}/incident-uploads/${permitId}/slots/1`, jpeg, "PUT")).body.error,
+    "UPLOAD_PERMIT_EXPIRED");
   assert.equal((await http(buyer.token, `/me/orders/${orderId}/incidents`, report({ evidence: { permitId, slots: ["1"] } }), "POST")).body.error,
     "UPLOAD_PERMIT_EXPIRED");
 });
@@ -139,4 +149,17 @@ test("D-B6 the automatic delivery-failed incident is idempotent per Rider event"
   await assert.rejects(db.runTransaction(async tx => createDeliveryFailedIncident(tx, ref, order, event, Timestamp.now())));
   const docs = await ref.collection("incidents").get();
   assert.equal(docs.size, 1); assert.equal(docs.docs[0].get("type"), "DELIVERY_FAILED");
+});
+
+test("CHASKI_INCIDENT_EVIDENCE disabled: permits, uploads and reports WITH photos are refused; reports without photos work", async () => {
+  const buyer = await actor(), orderId = await seed("disabled", buyer.uid, "COMPLETED", "SUCCESS");
+  const permitId = randomUUID();
+  assert.equal((await disabledHttp(buyer.token, `/me/orders/${orderId}/incident-uploads`, { permitId }, "POST")).body.error, "EVIDENCE_DISABLED");
+  assert.equal((await disabledHttp(buyer.token, `/me/orders/${orderId}/incident-uploads/${permitId}/slots/1`, jpeg, "PUT")).body.error,
+    "EVIDENCE_DISABLED");
+  assert.equal((await disabledHttp(buyer.token, `/me/orders/${orderId}/incidents`, report({ evidence: { permitId, slots: ["1"] } }), "POST"))
+    .body.error, "EVIDENCE_DISABLED");
+  assert.equal((await disabledHttp(buyer.token, `/me/orders/${orderId}/incidents`, report(), "POST")).status, 200);
+  assert.equal((await disabledHttp(buyer.token, `/me/orders/${orderId}/incidents`, undefined, "GET")).body.evidenceEnabled, false);
+  assert.equal((await http(buyer.token, `/me/orders/${orderId}/incidents`, undefined, "GET")).body.evidenceEnabled, true);
 });

@@ -30,18 +30,29 @@ class ReportIncidentViewModelTest {
     private class Repo : IncidentRepository {
         val permits = mutableListOf<String>(); val reports = mutableListOf<IncidentReport>()
         var reportResult: IncidentResult<Incident> = IncidentResult.Unavailable
-        override suspend fun list(reporter: IncidentReporter, orderId: String) = IncidentResult.Ok(emptyList<Incident>())
+        var evidenceEnabled = true
+        var permitResult: ((String) -> IncidentResult<UploadPermit>)? = null
+        override suspend fun list(reporter: IncidentReporter, orderId: String) = IncidentResult.Ok(IncidentList(emptyList(), evidenceEnabled))
         override suspend fun permit(reporter: IncidentReporter, orderId: String, permitId: String): IncidentResult<UploadPermit> {
-            permits += permitId; return IncidentResult.Ok(UploadPermit(permitId, "incident_evidence/u/o/$permitId", 1))
+            permits += permitId; return permitResult?.invoke(permitId) ?: IncidentResult.Ok(UploadPermit(permitId, 1))
         }
         override suspend fun report(reporter: IncidentReporter, orderId: String, report: IncidentReport): IncidentResult<Incident> {
             reports += report; return reportResult
         }
     }
     private class Uploader : EvidenceUploader {
-        val failing = mutableSetOf<String>(); val uploaded = mutableListOf<String>()
-        override suspend fun upload(permit: UploadPermit, slot: String, jpeg: ByteArray, onProgress: (Float) -> Unit): Boolean {
-            if (slot in failing) return false; uploaded += slot; onProgress(1f); return true
+        val failing = mutableSetOf<String>(); val uploaded = mutableListOf<String>(); val calls = mutableListOf<Pair<String, String>>()
+        /** Slots whose FIRST answer is lost (Unavailable) although the server stored the photo. */
+        val lostOnce = mutableSetOf<String>()
+        var refuseWith: String? = null
+        override suspend fun upload(reporter: IncidentReporter, orderId: String, permitId: String, slot: String, jpeg: ByteArray):
+            IncidentResult<UploadedEvidence> {
+            calls += permitId to slot
+            refuseWith?.let { return IncidentResult.Refused(it) }
+            if (slot in failing) return IncidentResult.Unavailable
+            if (lostOnce.remove(slot)) { uploaded += slot; return IncidentResult.Unavailable }
+            if (slot !in uploaded) uploaded += slot
+            return IncidentResult.Ok(UploadedEvidence(slot, "h"))
         }
     }
     private val noEncoder = object : ImageEncoder { override fun encode(uri: android.net.Uri) = null }
@@ -77,5 +88,36 @@ class ReportIncidentViewModelTest {
         vm.send(); runCurrent()
         assertEquals(1, repo.reports.map { it.operationId }.distinct().size)
         assertTrue(repo.permits.isEmpty()) // no photos: no permit is requested
+    }
+
+    @Test fun `a lost upload answer is retried with the same photo, slot and permit`() = runTest {
+        val repo = Repo().apply { reportResult = IncidentResult.Ok(Incident("i", "o", IncidentType.OTHER, IncidentStatus.OPEN, "d", ReporterRole.BUYER, 1, null, 1)) }
+        val up = Uploader().apply { lostOnce += "1" }
+        val vm = model(repo, up); runCurrent()
+        vm.selectType(IncidentType.OTHER); vm.describe("Faltó una bebida"); vm.addEncodedPhoto(byteArrayOf(1))
+        vm.send(); runCurrent()
+        assertEquals(2, up.calls.size); assertEquals(1, up.calls.distinct().size)
+        assertEquals(listOf("1"), repo.reports.single().slots)
+    }
+
+    @Test fun `photos are hidden when the backend disables them and a mid-flow switch never sends silently`() = runTest {
+        val off = model(Repo().apply { evidenceEnabled = false }, Uploader()); runCurrent()
+        off.addEncodedPhoto(byteArrayOf(1))
+        assertFalse(off.state.value.evidenceEnabled); assertTrue(off.state.value.photos.isEmpty())
+
+        val repo = Repo(); val up = Uploader().apply { refuseWith = EVIDENCE_DISABLED }
+        val vm = model(repo, up); runCurrent()
+        vm.selectType(IncidentType.OTHER); vm.describe("Descripción suficiente"); vm.addEncodedPhoto(byteArrayOf(1))
+        vm.send(); runCurrent()
+        assertTrue(repo.reports.isEmpty()); assertFalse(vm.state.value.evidenceEnabled); assertTrue(vm.state.value.photos.isEmpty())
+        vm.send(); runCurrent()
+        assertTrue(repo.reports.single().slots.isEmpty()); assertNull(repo.reports.single().permitId)
+    }
+
+    @Test fun `the description survives in SavedStateHandle`() = runTest {
+        val handle = SavedStateHandle(mapOf("orderId" to "o".repeat(64), "status" to "COMPLETED", "outcome" to "SUCCESS"))
+        ReportIncidentViewModel(Repo(), Uploader(), noEncoder, handle).also { store.put("a", it) }.describe("Nota en curso")
+        val again = ReportIncidentViewModel(Repo(), Uploader(), noEncoder, handle).also { store.put("b", it) }
+        assertEquals("Nota en curso", again.state.value.description)
     }
 }
