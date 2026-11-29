@@ -257,10 +257,11 @@ export class CommercialAccessService {
 
   /** HU16 inbox: read-only, same HU34 context/index/exclusivity as existing facts.
    * Status/operational availability do not revoke a verified assignment. */
-  async requireStoreOrderReader(tx: Transaction, actor: CommercialIdentity, storeId: string): Promise<{businessId:string}> {
+  async requireStoreOrderReader(tx: Transaction, actor: CommercialIdentity, storeId: string): Promise<{businessId:string;assignmentId:string}> {
     const assigned = (await this.orderReaderAssignments(tx, actor)).filter(row => row.assignedStoreIds.includes(storeId));
     if (assigned.length !== 1) throw new CommercialAccessError("FORBIDDEN",403);
-    return {businessId:assigned[0].businessId};
+    // assignmentId (store_managers doc): lets HU26 upload permits be re-checked by Storage Rules after a revocation.
+    return {businessId:assigned[0].businessId,assignmentId:assigned[0].id};
   }
 
   /** Device registration eligibility only; it grants nothing and every send calls requireStoreOrderReader again. */

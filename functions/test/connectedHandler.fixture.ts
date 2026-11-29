@@ -19,7 +19,8 @@ export function connectedHttp(app: App, riderActivation?: RiderActivation) {
     const url = new URL(`http://localhost/api/v1${route}`);
     const result: { status: number; body: Record<string, any> } = { status: 200, body: {} };
     const response = { set() { return this; }, status(value: number) { result.status = value; return this; },
-      json(value: Record<string, any>) { result.body = value; return this; }, end() { return this; } };
+      json(value: Record<string, any>) { result.body = value; return this; }, end() { return this; },
+      send(value: Buffer) { result.body = { bytes: value.length }; return this; } };
     const request = { path: url.pathname, method: method ?? (body === undefined ? "GET" : "POST"), body,
       query: Object.fromEntries(url.searchParams), get: () => token ? `Bearer ${token}` : undefined };
     await handler(request as unknown as Parameters<typeof handler>[0], response as unknown as Parameters<typeof handler>[1]);

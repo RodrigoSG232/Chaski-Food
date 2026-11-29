@@ -19,6 +19,10 @@ import { BuyerOrdersReader } from "./orders/buyerOrdersReader";
 import { OrderCancellationService } from "./orders/orderCancellationService";
 import { OrderRatingService } from "./orders/orderRatingService";
 import { parseRatingRequest } from "./orders/orderRatingPolicy";
+import { OrderIncidentService } from "./orders/orderIncidentService";
+import { parseAdminIncidentCommand, parseIncidentRequest } from "./orders/orderIncidentPolicy";
+import { readEvidence, StorageEvidenceVerifier } from "./orders/storageEvidenceVerifier";
+import { parsePermitRequest } from "./orders/incidentUploadPolicy";
 import { OrderService } from "./orders/orderService";
 import { OrderHttpError, parseOrderSubmission } from "./orders/orderRequest";
 import { intentId as validateIntentId } from "./orders/orderModels";
@@ -167,6 +171,89 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
             .json({ error: error.status === 403 ? "ACCESS_DENIED" : "AUTHORIZATION_UNAVAILABLE" });
           else if (error instanceof URIError) response.status(404).json({ error: "ORDER_NOT_FOUND" });
           else response.status(503).json({ error: "COLLECTION_RECONCILIATION_UNAVAILABLE" });
+        }
+        return;
+      }
+      // HU26 (option B): upload permits (same order policy as the report) and admin-only evidence bytes.
+      const buyerPermitPath = /^\/api\/v1\/me\/orders\/([^/]+)\/incident-uploads\/?$/.exec(request.path);
+      const storePermitPath = /^\/api\/v1\/stores\/([^/]+)\/orders\/([^/]+)\/incident-uploads\/?$/.exec(request.path);
+      const adminEvidencePath = /^\/api\/v1\/admin\/order-incidents\/([^/]+)\/([^/]+)\/evidence\/([^/]+)\/?$/.exec(request.path);
+      if (buyerPermitPath || storePermitPath || adminEvidencePath) {
+        const expected = adminEvidencePath ? "GET" : "POST";
+        if (request.method !== expected) { response.status(405).set("Allow", expected).json({ error: "METHOD_NOT_ALLOWED" }); return; }
+        try {
+          if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+          const app = dependencies.app(runtime), auth = getAuth(app);
+          const service = new OrderIncidentService(getFirestore(app), auth, new StorageEvidenceVerifier(app));
+          if (buyerPermitPath) {
+            const uid = await verifyBuyerToken(auth, request.get("authorization"));
+            response.status(200).json(await service.createPermit({ role: "BUYER", uid }, null,
+              decodeURIComponent(buyerPermitPath[1]), parsePermitRequest(request.body).permitId));
+          } else {
+            const actor = await verifyCommercialIdentity(auth, request.get("authorization"));
+            if (storePermitPath) {
+              response.status(200).json(await service.createPermit({ role: "STORE", uid: actor.uid, storeId: decodeURIComponent(storePermitPath[1]) },
+                actor, decodeURIComponent(storePermitPath[2]), parsePermitRequest(request.body).permitId));
+            } else {
+              const bytes = await service.adminEvidence(actor, decodeURIComponent(adminEvidencePath![1]), decodeURIComponent(adminEvidencePath![2]),
+                decodeURIComponent(adminEvidencePath![3]), (path, generation) => readEvidence(app, path, generation));
+              response.status(200).set("Content-Type", "image/jpeg").set("Cache-Control", "private, no-store").send(bytes);
+            }
+          }
+        } catch (error) {
+          if (error instanceof AuthenticationRequired) response.status(401).json({ error: "AUTHENTICATION_REQUIRED" });
+          else if (error instanceof OrderHttpError) response.status(error.status).json({ error: error.code });
+          else if (error instanceof CommercialAccessError) {
+            const denied = ["FORBIDDEN", "EMAIL_VERIFICATION_REQUIRED", "AUTHORIZATION_CONFLICT"].includes(error.code);
+            response.status(denied ? 403 : 503).json({ error: denied ? "ACCESS_DENIED" : "AUTHORIZATION_UNAVAILABLE" });
+          } else if (error instanceof URIError) response.status(404).json({ error: "ORDER_NOT_FOUND" });
+          else response.status(503).json({ error: "INCIDENTS_UNAVAILABLE" });
+        }
+        return;
+      }
+      // HU26: general incidents of an order (buyer, authorized responsable, admin queue). Specialised flows stay apart.
+      const buyerIncidentsPath = /^\/api\/v1\/me\/orders\/([^/]+)\/incidents\/?$/.exec(request.path);
+      const storeIncidentsPath = /^\/api\/v1\/stores\/([^/]+)\/orders\/([^/]+)\/incidents\/?$/.exec(request.path);
+      const adminIncidentsPath = /^\/api\/v1\/admin\/order-incidents\/?$/.test(request.path);
+      const adminTransitionPath = /^\/api\/v1\/admin\/order-incidents\/([^/]+)\/([^/]+)\/transition\/?$/.exec(request.path);
+      if (buyerIncidentsPath || storeIncidentsPath || adminIncidentsPath || adminTransitionPath) {
+        const allowed = adminIncidentsPath ? ["GET"] : adminTransitionPath ? ["POST"] : ["GET", "POST"];
+        if (!allowed.includes(request.method)) { response.status(405).set("Allow", allowed.join(", ")).json({ error: "METHOD_NOT_ALLOWED" }); return; }
+        try {
+          const app = dependencies.app(runtime), auth = getAuth(app);
+          const service = new OrderIncidentService(getFirestore(app), auth, new StorageEvidenceVerifier(app));
+          if (buyerIncidentsPath) {
+            if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+            const uid = await verifyBuyerToken(auth, request.get("authorization"));
+            const reporter = { role: "BUYER" as const, uid }, orderId = decodeURIComponent(buyerIncidentsPath[1]);
+            response.status(200).json(request.method === "GET" ? await service.list(reporter, null, orderId)
+              : await service.report(reporter, null, orderId, parseIncidentRequest(request.body)));
+          } else {
+            const actor = await verifyCommercialIdentity(auth, request.get("authorization"));
+            if (storeIncidentsPath) {
+              if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+              const reporter = { role: "STORE" as const, uid: actor.uid, storeId: decodeURIComponent(storeIncidentsPath[1]) };
+              const orderId = decodeURIComponent(storeIncidentsPath[2]);
+              response.status(200).json(request.method === "GET" ? await service.list(reporter, actor, orderId)
+                : await service.report(reporter, actor, orderId, parseIncidentRequest(request.body)));
+            } else if (adminIncidentsPath) {
+              const keys = Object.keys(request.query);
+              if (keys.some(k => k !== "status")) throw new OrderHttpError("INVALID_REQUEST", 400);
+              response.status(200).json(await service.adminList(actor, request.query.status));
+            } else {
+              requireFoodAdmin(actor); // before parsing: a non-admin learns nothing about the body
+              response.status(200).json(await service.adminTransition(actor, decodeURIComponent(adminTransitionPath![1]),
+                decodeURIComponent(adminTransitionPath![2]), parseAdminIncidentCommand(request.body)));
+            }
+          }
+        } catch (error) {
+          if (error instanceof AuthenticationRequired) response.status(401).json({ error: "AUTHENTICATION_REQUIRED" });
+          else if (error instanceof OrderHttpError) response.status(error.status).json({ error: error.code });
+          else if (error instanceof CommercialAccessError) {
+            const denied = ["FORBIDDEN", "EMAIL_VERIFICATION_REQUIRED", "AUTHORIZATION_CONFLICT"].includes(error.code);
+            response.status(denied ? 403 : 503).json({ error: denied ? "ACCESS_DENIED" : "AUTHORIZATION_UNAVAILABLE" });
+          } else if (error instanceof URIError) response.status(404).json({ error: "ORDER_NOT_FOUND" });
+          else response.status(503).json({ error: "INCIDENTS_UNAVAILABLE" });
         }
         return;
       }

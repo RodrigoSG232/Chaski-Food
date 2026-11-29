@@ -1,3 +1,4 @@
+import { createDeliveryFailedIncident } from "../orders/orderIncidentService";
 import { FieldPath,Firestore,Timestamp } from "firebase-admin/firestore";
 import { OrderHttpError } from "../orders/orderRequest";
 import { decideCollection,publicCollectionReview,encodeRiderOrdersCursor,payloadHash,projectRiderOrder,RIDER_PAGE_MAX,RIDER_SCAN_BATCH,RIDER_SCAN_MAX,RiderOrdersCursor,RiderEvent,riderEventAllowedForPayment,riderOrderId,riderPaymentEligibility,RiderTracking } from "./riderIntegrationPolicy";
@@ -135,6 +136,8 @@ export class RiderIntegrationService{
       if(event.eventType==="PICKED_UP"&&nextStatus==="IN_DELIVERY"&&order.status!=="IN_DELIVERY")update.pickedUpAt=at;
       if(nextStatus==="COMPLETED")update.completedAt=at;
       tx.update(orderRef,update as Record<string,any>);
+      // D-B6 (HU26): operational incident of an unsuccessful delivery, atomic with the event and deduplicated by it.
+      if(event.eventType==="COMPLETED_UNSUCCESSFULLY")createDeliveryFailedIncident(tx,orderRef,order,event,at);
       tx.create(eventRef,{schemaVersion:1,...event,payloadHash:hash,receivedAt,
         ...(terminal?{collectionStatus,collectionReview:publicReview}:{})});
       if(nextStatus!==order.status)tx.create(orderRef.collection("status_history").doc(`rider_${event.eventSequence}`),{
