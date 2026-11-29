@@ -103,6 +103,21 @@ class StoreOrdersViewModelTest {
         assertEquals(listOf(pending.extension,pending.extension),repo.extensions.map{it.second})
         assertNull(vm.state.value.pendingExtension)
     }
+    // D-D5 (HU20): the unconfirmed extension survives the recreation of the ViewModel (same SavedStateHandle).
+    @Test fun uncertainExtensionSurvivesRecreationAndIsRetriedWithTheSameOperation()=runTest {
+        val repo=Repo(StoreOrdersAuthorization.Allowed(context()));repo.next=preparing()
+        val handle=SavedStateHandle(mapOf("businessId" to "business","storeId" to "store"))
+        val first=StoreOrdersViewModel(repo,handle);runCurrent()
+        repo.extension=PreparationExtensionResult.Unavailable;first.extendPreparation("order",15);runCurrent()
+        val pending=first.state.value.pendingExtension!!
+        val recreated=StoreOrdersViewModel(repo,handle);runCurrent()
+        assertEquals(pending,recreated.state.value.pendingExtension) // nothing is sent automatically
+        assertEquals(1,repo.extensions.size)
+        repo.extension=PreparationExtensionResult.Extended(1800003300000,2,15);recreated.retryPendingExtension();runCurrent()
+        assertEquals(listOf(pending.extension,pending.extension),repo.extensions.map{it.second})
+        assertNull(recreated.state.value.pendingExtension)
+        assertNull(StoreOrdersViewModel(repo,handle).also{runCurrent()}.state.value.pendingExtension) // confirmed: released
+    }
     @Test fun discardingAnUncertainExtensionReloadsInsteadOfSendingANewOne()=runTest {
         val repo=Repo(StoreOrdersAuthorization.Allowed(context()));repo.next=preparing();val vm=vm(repo);runCurrent()
         vm.extendPreparation("order",15);runCurrent();val calls=repo.calls

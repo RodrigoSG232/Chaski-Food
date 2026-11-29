@@ -32,7 +32,7 @@ data class StoreOrdersUiState(val context:StoreOrdersContext?=null,val loading:B
     val riderChangedOrderIds:Set<String> = emptySet())
 
 @HiltViewModel
-class StoreOrdersViewModel @Inject constructor(private val repository:StoreOrdersRepository,savedState:SavedStateHandle):ViewModel() {
+class StoreOrdersViewModel @Inject constructor(private val repository:StoreOrdersRepository,private val savedState:SavedStateHandle):ViewModel() {
     private val mutable=MutableStateFlow(StoreOrdersUiState())
     val state=mutable.asStateFlow()
     private var context:StoreOrdersContext?=null
@@ -44,7 +44,21 @@ class StoreOrdersViewModel @Inject constructor(private val repository:StoreOrder
     /** Last assignment seen per ready order, to tell the store that the rider changed. */
     private val seenAssignments=mutableMapOf<String,String?>()
     private val target=runCatching {StoreOrdersTarget(requireNotNull(savedState["businessId"]),requireNotNull(savedState["storeId"]))}.getOrNull()
+    /**
+     * D-D5 (HU20): an unconfirmed extension survives the recreation of this screen (configuration change, or process death
+     * while the task is kept) so its retry reuses the SAME operationId, minutes and revision. It is never sent
+     * automatically: the responsible person retries or discards it. Restored only into this same store's context.
+     */
+    private var restoredExtension:PendingPreparationExtension?=readPendingExtension()
+    private fun readPendingExtension():PendingPreparationExtension?=savedState.get<ArrayList<String>>(PENDING_EXTENSION)?.let{v->
+        runCatching{PendingPreparationExtension(v[0],PreparationExtension(v[1],v[2].toInt(),v[3].toLong()))}.getOrNull()}
+    private fun writePendingExtension(pending:PendingPreparationExtension?){
+        if(pending==null){ if(restoredExtension==null)savedState.remove<ArrayList<String>>(PENDING_EXTENSION); return }
+        savedState[PENDING_EXTENSION]=arrayListOf(pending.orderId,pending.extension.operationId,
+            pending.extension.additionalMinutes.toString(),pending.extension.expectedEstimateRevision.toString())
+    }
     init {
+        viewModelScope.launch{ mutable.map{it.pendingExtension}.distinctUntilChanged().collect(::writePendingExtension) }
         if(target==null)mutable.value=StoreOrdersUiState(loading=false,accessDenied=true,message="El local no es válido.")
         else viewModelScope.launch {
             repository.observeAuthorization(target).catch { e->if(e is CancellationException)throw e;emit(StoreOrdersAuthorization.Unavailable) }.collect { auth->
@@ -53,7 +67,8 @@ class StoreOrdersViewModel @Inject constructor(private val repository:StoreOrder
                 if(next!=null && next==context)return@collect
                 job?.cancel();decisionJob?.cancel();request++;context=next
                 mutable.value=when(checked){
-                    is StoreOrdersAuthorization.Allowed->StoreOrdersUiState(context=checked.context)
+                    is StoreOrdersAuthorization.Allowed->StoreOrdersUiState(context=checked.context,
+                        pendingExtension=restoredExtension.also{restoredExtension=null})
                     StoreOrdersAuthorization.Verifying->StoreOrdersUiState()
                     StoreOrdersAuthorization.SignedOut->StoreOrdersUiState(loading=false,accessDenied=true,message="Inicia sesión para consultar los pedidos.")
                     StoreOrdersAuthorization.Denied->StoreOrdersUiState(loading=false,accessDenied=true,message="Tu acceso a este local ya no está autorizado.")
@@ -315,3 +330,5 @@ class StoreOrdersViewModel @Inject constructor(private val repository:StoreOrder
         }
     }
 }
+
+private const val PENDING_EXTENSION="pending_preparation_extension_v1"
