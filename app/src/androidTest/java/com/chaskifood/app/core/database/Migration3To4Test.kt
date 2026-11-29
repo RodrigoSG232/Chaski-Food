@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.chaskifood.app.core.database.migration.MIGRATION_1_2
 import com.chaskifood.app.core.database.migration.MIGRATION_2_3
 import com.chaskifood.app.core.database.migration.MIGRATION_3_4
+import com.chaskifood.app.core.database.migration.MIGRATION_4_5
 import com.chaskifood.app.feature.search.data.local.OfferCacheEntity
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
@@ -15,7 +16,7 @@ import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 
-/** HU30 (D-D1): 3â†’4 only adds offer_cache; carts, lines, checkout intents and app_config are preserved. */
+/** HU30 (D-D1): 3→4 only adds offer_cache; carts, lines, checkout intents and app_config are preserved. */
 class Migration3To4Test {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val name = "hu30-migration-${UUID.randomUUID()}.db"
@@ -31,7 +32,7 @@ class Migration3To4Test {
             close()
         }
         helper.runMigrationsAndValidate(name, 4, true, MIGRATION_3_4).close()
-        Room.databaseBuilder(context, ChaskiDatabase::class.java, name).addMigrations(MIGRATION_3_4).build().withClose4 { db ->
+        Room.databaseBuilder(context, ChaskiDatabase::class.java, name).addMigrations(MIGRATION_3_4, MIGRATION_4_5).build().withClose4 { db ->
             assertEquals("from-v3", db.appConfigDao().getValue("preserved"))
             assertEquals(7L, db.cartDao().getCart("a")!!.cart.revision)
             assertEquals(listOf("p1"), db.cartDao().getCart("a")!!.items.map { it.productId })
@@ -45,8 +46,8 @@ class Migration3To4Test {
     @Test fun fullChainOneToFourValidatesEveryExportedSchema() = runBlocking<Unit> {
         helper.createDatabase(name, 1).apply { execSQL("INSERT INTO app_config (`key`,`value`) VALUES ('chain','v1')"); close() }
         helper.runMigrationsAndValidate(name, 4, true, MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).close()
-        Room.databaseBuilder(context, ChaskiDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
-            .build().withClose4 { db -> assertEquals("v1", db.appConfigDao().getValue("chain")); assertEquals(4, db.openHelper.readableDatabase.version) }
+        Room.databaseBuilder(context, ChaskiDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+            .build().withClose4 { db -> assertEquals("v1", db.appConfigDao().getValue("chain")); assertEquals(5, db.openHelper.readableDatabase.version) }
     }
 }
 
