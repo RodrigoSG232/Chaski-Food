@@ -40,7 +40,6 @@
     <string name="admin_section_permission_note">Estas opciones dependen del permiso de administración, no de la experiencia de propietario.</string>
     <string name="security_title">Seguridad</string>
     <string name="security_subtitle">Cambia los detalles de tu contraseña</string>
-    <string name="payment_methods_title">Métodos de pago</string>
     <string name="payment_methods_subtitle">Agrega tus tarjetas de crédito y débito</string>
     <string name="location_title">Ubicación</string>
     <string name="location_subtitle">Gestiona tus direcciones de entrega</string>

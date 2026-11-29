@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.navigation.compose.currentBackStackEntryAsState
-import com.chaskifood.app.ui.components.DemoNotice
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -54,7 +53,6 @@ import com.chaskifood.app.feature.cart.presentation.CartViewModel
 import com.chaskifood.app.feature.cart.presentation.CartConfirmationHost
 import com.chaskifood.app.feature.catalog.presentation.ManageCatalogScreen
 import com.chaskifood.app.feature.catalog.presentation.StoreProductConfigurationScreen
-import com.chaskifood.app.feature.checkout.presentation.AddCardScreen
 import com.chaskifood.app.feature.checkout.presentation.RealCheckoutScreen
 import com.chaskifood.app.feature.main.presentation.MainScreen
 import com.chaskifood.app.feature.profile.presentation.ProfileSettingsScreen
@@ -62,10 +60,7 @@ import com.chaskifood.app.feature.onboarding.presentation.OnboardingScreen
 import com.chaskifood.app.feature.orders.presentation.BuyerTrackingScreen
 import com.chaskifood.app.feature.rating.presentation.OrderRatingScreen
 import com.chaskifood.app.feature.profile.presentation.AddLocationScreen
-import com.chaskifood.app.feature.profile.presentation.LinkSocialAccountsScreen
 import com.chaskifood.app.feature.profile.presentation.LocationPickerScreen
-import com.chaskifood.app.feature.profile.presentation.PaymentMethodsScreen
-import com.chaskifood.app.feature.profile.presentation.ReferFriendScreen
 import com.chaskifood.app.feature.restaurants.presentation.RestaurantsScreen
 import com.chaskifood.app.feature.search.presentation.ProductDetailScreen
 import com.chaskifood.app.feature.search.presentation.StoreOfferScreen
@@ -131,7 +126,6 @@ fun ChaskiNavHost(
         }
     }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
-        if (backStackEntry?.destination?.route in demoDestinations) DemoNotice()
         Box(Modifier.weight(1f)) {
         NavHost(
             navController = navController,
@@ -324,23 +318,14 @@ fun ChaskiNavHost(
                     },
                     onOpenOrder = { orderId -> navController.navigateToOrderDetail(orderId) },
                     onOpenMyPurchases = { navController.navigate(ChaskiDestinations.MY_ORDERS) { launchSingleTop = true } },
-                    onOpenPaymentMethods = {
-                        navController.navigate(ChaskiDestinations.PROFILE_PAYMENTS)
-                    },
                     onOpenLocations = {
                         navController.navigate(ChaskiDestinations.ADDRESS_BOOK) { launchSingleTop = true }
-                    },
-                    onOpenReferral = {
-                        navController.navigate(ChaskiDestinations.REFER_FRIEND)
                     },
                     onOpenProfileInfo = {
                         navController.navigate(ChaskiDestinations.PROFILE_INFO)
                     },
                     onOpenSecurity = {
                         navController.navigate(ChaskiDestinations.FORGOT_PASSWORD)
-                    },
-                    onOpenSocialAccounts = {
-                        navController.navigate(ChaskiDestinations.SOCIAL_ACCOUNTS)
                     },
                     onOpenManageStores = { navController.navigate(ChaskiDestinations.MANAGE_STORES) },
                     onOpenStoreOrders = { business, store ->
@@ -653,12 +638,6 @@ fun ChaskiNavHost(
                     onPurchaseFinished = { navController.openMainTab(FlowTab.Orders) },
                 )
             }
-            protectedComposable(access, navController, ChaskiDestinations.ADD_CARD) {
-                AddCardScreen(
-                    onBack = { navController.popBackStack() },
-                    onTabSelected = onTabSelected,
-                )
-            }
             protectedComposable(access, navController, ChaskiDestinations.ORDER_TRACKING,
                 arguments = listOf(navArgument("orderId") { type = NavType.StringType })) { entry ->
                 val orderId = entry.arguments?.getString("orderId").orEmpty()
@@ -675,54 +654,6 @@ fun ChaskiNavHost(
             protectedComposable(access, navController, ChaskiDestinations.ORDER_RATING,
                 arguments = listOf(navArgument("orderId") { type = NavType.StringType })) {
                 OrderRatingScreen(onBack = { navController.popBackStack() })
-            }
-            protectedComposable(access, navController, ChaskiDestinations.PROFILE_PAYMENTS) {
-                androidx.compose.material3.Scaffold(
-                    containerColor = androidx.compose.ui.graphics.Color.White,
-                    bottomBar = {
-                        AccessFlowBottomBar(
-                            selected = com.chaskifood.app.ui.components.FlowTab.Account,
-                            onTabClick = onTabSelected,
-                        )
-                    },
-                ) { innerPadding ->
-                    PaymentMethodsScreen(
-                        onBack = { navController.popBackStack() },
-                        modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
-                    )
-                }
-            }
-            protectedComposable(access, navController, ChaskiDestinations.REFER_FRIEND) {
-                androidx.compose.material3.Scaffold(
-                    containerColor = com.chaskifood.app.ui.theme.ChaskiBackground,
-                    bottomBar = {
-                        AccessFlowBottomBar(
-                            selected = com.chaskifood.app.ui.components.FlowTab.Account,
-                            onTabClick = onTabSelected,
-                        )
-                    },
-                ) { innerPadding ->
-                    ReferFriendScreen(
-                        onBack = { navController.popBackStack() },
-                        modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
-                    )
-                }
-            }
-            protectedComposable(access, navController, ChaskiDestinations.SOCIAL_ACCOUNTS) {
-                androidx.compose.material3.Scaffold(
-                    containerColor = com.chaskifood.app.ui.theme.ChaskiBackground,
-                    bottomBar = {
-                        AccessFlowBottomBar(
-                            selected = com.chaskifood.app.ui.components.FlowTab.Account,
-                            onTabClick = onTabSelected,
-                        )
-                    },
-                ) { innerPadding ->
-                    LinkSocialAccountsScreen(
-                        onBack = { navController.popBackStack() },
-                        modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
-                    )
-                }
             }
             protectedComposable(access, navController, ChaskiDestinations.ADD_LOCATION) {
                 androidx.compose.material3.Scaffold(
@@ -779,9 +710,6 @@ fun ChaskiNavHost(
         }
     }
 }
-
-// These destinations currently display local sample data, without a purchase/order backend.
-private val demoDestinations = emptySet<String>()
 
 /** Mantiene las opciones de cliente intactas y la navegación comercial también en destinos personales. */
 @Composable

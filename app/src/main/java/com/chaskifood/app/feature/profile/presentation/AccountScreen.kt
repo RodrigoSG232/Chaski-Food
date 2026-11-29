@@ -23,14 +23,11 @@ import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.GppMaybe
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Store
@@ -74,10 +71,7 @@ import com.chaskifood.app.ui.theme.ChaskiTextPrimary
 fun AccountScreen(
     onOpenProfileInfo: () -> Unit,
     onOpenSecurity: () -> Unit,
-    onOpenPaymentMethods: () -> Unit,
     onOpenLocations: () -> Unit,
-    onOpenSocialAccounts: () -> Unit,
-    onOpenReferral: () -> Unit,
     onRecoverPurchase: () -> Unit = {},
     onOpenMyPurchases: () -> Unit = {},
     onOpenBusiness: () -> Unit = {},
@@ -112,7 +106,7 @@ fun AccountScreen(
     }
     AccountContent(currentUser, if (access == null) currentUser?.isAdmin == true else resolved?.identity?.isAdmin == true,
         resolved?.experience ?: CommercialExperience.CLIENT,
-        onOpenProfileInfo, onOpenSecurity, onOpenPaymentMethods, onOpenLocations, onOpenSocialAccounts, onOpenReferral,
+        onOpenProfileInfo, onOpenSecurity, onOpenLocations,
         onOpenBusiness, onOpenStoreOperations, onOpenManageCatalog, onOpenStoreProductConfiguration,
         onOpenAdminReview, onOpenAdminSupervision, onOpenAdminAuditLog,
         { authorize { viewModel.checkBeforeSignOut(warn = { unsent = it }) {
@@ -128,8 +122,7 @@ internal fun AccountContent(
     verifiedAdmin: Boolean = false,
     experience: CommercialExperience = CommercialExperience.CLIENT,
     onOpenProfileInfo: () -> Unit = {}, onOpenSecurity: () -> Unit = {},
-    onOpenPaymentMethods: () -> Unit = {}, onOpenLocations: () -> Unit = {},
-    onOpenSocialAccounts: () -> Unit = {}, onOpenReferral: () -> Unit = {},
+    onOpenLocations: () -> Unit = {},
     onOpenBusiness: () -> Unit = {}, onOpenStoreOperations: () -> Unit = {},
     onOpenManageCatalog: () -> Unit = {}, onOpenStoreProductConfiguration: () -> Unit = {},
     onOpenAdminReview: () -> Unit = {}, onOpenAdminSupervision: () -> Unit = {}, onOpenAdminAuditLog: () -> Unit = {},
@@ -279,31 +272,10 @@ internal fun AccountContent(
         )
 
         AccountMenuItem(
-            icon = Icons.Filled.CreditCard,
-            title = stringResource(R.string.payment_methods_title),
-            subtitle = stringResource(R.string.feature_pending),
-            onClick = onOpenPaymentMethods,
-        )
-
-        AccountMenuItem(
             icon = Icons.Filled.Place,
             title = stringResource(R.string.location_title),
             subtitle = stringResource(R.string.location_subtitle),
             onClick = onOpenLocations,
-        )
-
-        AccountMenuItem(
-            icon = Icons.Filled.PersonAdd,
-            title = "Agregar cuentas sociales",
-            subtitle = stringResource(R.string.feature_pending),
-            onClick = onOpenSocialAccounts,
-        )
-
-        AccountMenuItem(
-            icon = Icons.Filled.People,
-            title = "Referir a tus amigos",
-            subtitle = stringResource(R.string.feature_pending),
-            onClick = onOpenReferral,
         )
 
         HorizontalDivider(
