@@ -196,6 +196,7 @@ fun OfferSearchContent(
                     items(state.results.stores, key = { "store-${it.id}" }) { store ->
                         StoreResultCard(
                             store,
+                            rating = state.ratings[store.id],
                             onClick = { onStoreClick(store) },
                             modifier = Modifier.padding(horizontal = ChaskiDimens.ScreenPadding),
                         )
@@ -230,10 +231,12 @@ private fun SearchSectionTitle(text: String) {
 }
 
 @Composable
-internal fun StoreResultCard(store: DiscoverableStore, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun StoreResultCard(store: DiscoverableStore, onClick: () -> Unit, modifier: Modifier = Modifier,
+    rating: com.chaskifood.app.feature.rating.domain.StoreRating? = null) {
     Surface(modifier.fillMaxWidth().clickable(onClick = onClick), shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(ChaskiDimens.SpacingMd), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(store.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            com.chaskifood.app.feature.rating.presentation.StoreRatingLabel(rating)
             Text(store.address, style = MaterialTheme.typography.bodyMedium)
             Text(
                 "${store.businessCategory} · ${String.format(Locale.forLanguageTag("es-PE"), "%.1f km", store.distanceKm)}",

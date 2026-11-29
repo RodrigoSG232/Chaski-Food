@@ -41,6 +41,8 @@ sealed interface OfferSearchUiState {
         val freshness: OfferFreshness = OfferFreshness.Live,
         /** HU30: every store of the loaded offer (Inicio lists them from here while a snapshot is shown). */
         val stores: List<com.chaskifood.app.feature.discover.domain.DiscoverableStore> = emptyList(),
+        /** HU27: only with a LIVE offer (a cached offer shows no rating instead of an old one). */
+        val ratings: Map<String, com.chaskifood.app.feature.rating.domain.StoreRating> = emptyMap(),
     ) : OfferSearchUiState
     /** HU30: no connection and no usable snapshot ([expired]: older than 24 h, removed). */
     data class Offline(val expired: Boolean) : OfferSearchUiState
@@ -50,7 +52,11 @@ sealed interface OfferSearchUiState {
 @HiltViewModel
 class OfferSearchViewModel @Inject constructor(
     private val offerFeed: OfferFeed,
+    private val ratingsReader: com.chaskifood.app.feature.rating.domain.StoreRatingsReader =
+        com.chaskifood.app.feature.rating.domain.StoreRatingsReader { null },
 ) : ViewModel() {
+    private var ratings: Map<String, com.chaskifood.app.feature.rating.domain.StoreRating> = emptyMap()
+    private var ratingsFor: Set<String> = emptySet()
 
     private val _uiState = MutableStateFlow<OfferSearchUiState>(OfferSearchUiState.Loading)
     val uiState: StateFlow<OfferSearchUiState> = _uiState.asStateFlow()
@@ -124,6 +130,9 @@ class OfferSearchViewModel @Inject constructor(
                                 }
                             ) selectedCategoryId = null
                             publishContent()
+                            val ids = offers.map { it.store.id }.toSet()
+                            if (freshness == OfferFreshness.Live && ids != ratingsFor)
+                                ratingsReader.ratings(ids.toList())?.let { ratings = it; ratingsFor = ids; publishContent() }
                         }
                     }
                 }
@@ -157,6 +166,7 @@ class OfferSearchViewModel @Inject constructor(
             featuredTotal = featuredCount(offers),
             freshness = freshness,
             stores = offers.map { it.store },
+            ratings = if (freshness == OfferFreshness.Live) ratings else emptyMap(),
         )
     }
 }

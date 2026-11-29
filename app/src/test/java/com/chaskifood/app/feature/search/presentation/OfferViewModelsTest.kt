@@ -127,6 +127,30 @@ class OfferViewModelsTest {
     }
 
     @Test
+    fun `HU27 las puntuaciones se leen en un lote, solo con oferta vigente, y un fallo no bloquea la oferta`() = runTest {
+        val first = store("store-1", "Miraflores"); val second = store("store-2", "Centro")
+        val offers = FakeStoreOffers().apply {
+            state("store-1").value = StoreOfferState.Ready(offer(first, "Ceviche", "category-1"))
+            state("store-2").value = StoreOfferState.Ready(offer(second, "Suspiro", "category-2"))
+        }
+        val calls = mutableListOf<List<String>>()
+        val reader = com.chaskifood.app.feature.rating.domain.StoreRatingsReader { ids -> calls += ids
+            mapOf("store-1" to com.chaskifood.app.feature.rating.domain.StoreRating("store-1", 3, 4.3),
+                "store-2" to com.chaskifood.app.feature.rating.domain.StoreRating("store-2", 0, null)) }
+        val model = OfferSearchViewModel(feedOf(FakeAvailableStores(ready(first, second)), offers), reader).also { viewModels.put("rated", it) }
+        runCurrent()
+        model.updateQuery("c"); runCurrent()
+        val content = model.uiState.value as OfferSearchUiState.Content
+        assertEquals(1, calls.size); assertEquals(setOf("store-1", "store-2"), calls.single().toSet())
+        assertEquals(4.3, content.ratings["store-1"]!!.average!!, 0.0); assertEquals(0, content.ratings["store-2"]!!.count)
+        val failing = OfferSearchViewModel(feedOf(FakeAvailableStores(ready(first)), offers),
+            com.chaskifood.app.feature.rating.domain.StoreRatingsReader { null }).also { viewModels.put("failing", it) }
+        runCurrent()
+        val shown = failing.uiState.value as OfferSearchUiState.Content
+        assertTrue(shown.ratings.isEmpty()); assertEquals(1, shown.results.stores.size) // offer still shown
+    }
+
+    @Test
     fun `busqueda distingue direccion requerida y error`() = runTest {
         val available = FakeAvailableStores(AvailableStoresState.AddressRequired)
         val model = OfferSearchViewModel(feedOf(available, FakeStoreOffers())).also { viewModels.put("search", it) }

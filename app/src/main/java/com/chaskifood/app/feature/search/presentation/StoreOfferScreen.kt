@@ -85,6 +85,7 @@ fun StoreOfferScreen(
             is StoreOfferUiState.Success -> StoreOfferContent(
                 offer = current.offer,
                 freshness = current.freshness,
+                rating = current.rating,
                 onProductClick = { onProductClick(it.storeId, it.id) },
             )
         }
@@ -99,6 +100,7 @@ fun StoreOfferContent(
     onProductClick: (com.chaskifood.app.feature.search.domain.StoreOfferProduct) -> Unit,
     modifier: Modifier = Modifier,
     freshness: com.chaskifood.app.feature.search.domain.OfferFreshness = com.chaskifood.app.feature.search.domain.OfferFreshness.Live,
+    rating: com.chaskifood.app.feature.rating.domain.StoreRating? = null,
 ) {
     var selectedCategoryId by remember(offer.store.id) { mutableStateOf<String?>(null) }
     val visibleCategories = offer.categories.filter { selectedCategoryId == null || it.id == selectedCategoryId }
@@ -130,6 +132,7 @@ fun StoreOfferContent(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(offer.store.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    com.chaskifood.app.feature.rating.presentation.StoreRatingLabel(rating)
                     Text(offer.store.address, style = MaterialTheme.typography.bodyMedium)
                     Text(
                         "${offer.store.businessCategory} · ${String.format(Locale.forLanguageTag("es-PE"), "%.1f km", offer.store.distanceKm)}",

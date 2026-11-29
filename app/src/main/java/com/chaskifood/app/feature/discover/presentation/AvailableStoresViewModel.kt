@@ -24,6 +24,8 @@ sealed interface AvailableStoresUiState {
     data class Success(
         val selectedAddress: SelectedDeliveryAddress,
         val stores: List<DiscoverableStore>,
+        /** HU27: real public aggregates; absent when unknown (never invented). */
+        val ratings: Map<String, com.chaskifood.app.feature.rating.domain.StoreRating> = emptyMap(),
     ) : AvailableStoresUiState
     data class Error(val message: String) : AvailableStoresUiState
 }
@@ -31,7 +33,11 @@ sealed interface AvailableStoresUiState {
 @HiltViewModel
 class AvailableStoresViewModel @Inject constructor(
     private val repository: AvailableStoresRepository,
+    private val ratingsReader: com.chaskifood.app.feature.rating.domain.StoreRatingsReader =
+        com.chaskifood.app.feature.rating.domain.StoreRatingsReader { null },
 ) : ViewModel() {
+    private var ratings: Map<String, com.chaskifood.app.feature.rating.domain.StoreRating> = emptyMap()
+    private var ratingsFor: Set<String> = emptySet()
 
     private val _uiState = MutableStateFlow<AvailableStoresUiState>(AvailableStoresUiState.Loading)
     val uiState: StateFlow<AvailableStoresUiState> = _uiState.asStateFlow()
@@ -50,7 +56,14 @@ class AvailableStoresViewModel @Inject constructor(
         observation = viewModelScope.launch {
             try {
                 repository.observeAvailableStores().collectLatest { state ->
-                    _uiState.value = state.toUiState()
+                    val ui = state.toUiState()
+                    _uiState.value = if (ui is AvailableStoresUiState.Success) ui.copy(ratings = ratings) else ui
+                    if (ui is AvailableStoresUiState.Success) {
+                        val ids = ui.stores.map { it.id }.toSet()
+                        // One batched read per distinct store set (the minute ticker re-emits the same list).
+                        if (ids != ratingsFor) ratingsReader.ratings(ids.toList())?.let { ratings = it; ratingsFor = ids }
+                        (_uiState.value as? AvailableStoresUiState.Success)?.let { _uiState.value = it.copy(ratings = ratings) }
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

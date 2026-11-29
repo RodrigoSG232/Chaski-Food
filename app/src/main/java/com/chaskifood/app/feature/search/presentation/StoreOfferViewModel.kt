@@ -18,7 +18,8 @@ import javax.inject.Inject
 
 sealed interface StoreOfferUiState {
     data object Loading : StoreOfferUiState
-    data class Success(val offer: StoreOffer, val freshness: OfferFreshness = OfferFreshness.Live) : StoreOfferUiState
+    data class Success(val offer: StoreOffer, val freshness: OfferFreshness = OfferFreshness.Live,
+        val rating: com.chaskifood.app.feature.rating.domain.StoreRating? = null) : StoreOfferUiState
     data class Offline(val expired: Boolean) : StoreOfferUiState
     data class Unavailable(val message: String) : StoreOfferUiState
     data class Error(val message: String) : StoreOfferUiState
@@ -28,7 +29,10 @@ sealed interface StoreOfferUiState {
 class StoreOfferViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val offerFeed: OfferFeed,
+    private val ratingsReader: com.chaskifood.app.feature.rating.domain.StoreRatingsReader =
+        com.chaskifood.app.feature.rating.domain.StoreRatingsReader { null },
 ) : ViewModel() {
+    private var rating: com.chaskifood.app.feature.rating.domain.StoreRating? = null
     val storeId: String = savedStateHandle.get<String>("storeId").orEmpty()
 
     private val _uiState = MutableStateFlow<StoreOfferUiState>(StoreOfferUiState.Loading)
@@ -51,7 +55,12 @@ class StoreOfferViewModel @Inject constructor(
                 offerFeed.observeStore(storeId).collect { state ->
                     _uiState.value = when (state) {
                         StoreFeedState.Loading -> StoreOfferUiState.Loading
-                        is StoreFeedState.Ready -> StoreOfferUiState.Success(state.offer, state.freshness)
+                        is StoreFeedState.Ready -> {
+                            if (state.freshness == OfferFreshness.Live && rating == null)
+                                rating = ratingsReader.ratings(listOf(storeId))?.get(storeId)
+                            StoreOfferUiState.Success(state.offer, state.freshness,
+                                rating.takeIf { state.freshness == OfferFreshness.Live })
+                        }
                         is StoreFeedState.Unavailable -> StoreOfferUiState.Unavailable(state.message)
                         is StoreFeedState.Offline -> StoreOfferUiState.Offline(state.expired)
                         is StoreFeedState.Error -> StoreOfferUiState.Error(state.message)

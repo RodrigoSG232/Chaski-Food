@@ -17,6 +17,7 @@ import retrofit2.Retrofit
 internal abstract class RatingDataModule {
     @Binds abstract fun bindRepository(impl: DefaultOrderRatingRepository): OrderRatingRepository
     @Binds abstract fun bindUnsent(impl: DefaultOrderRatingRepository): com.chaskifood.app.feature.rating.domain.UnsentRatings
+    @Binds abstract fun bindStoreRatings(impl: HttpStoreRatingsReader): com.chaskifood.app.feature.rating.domain.StoreRatingsReader
     @Binds abstract fun bindRemote(impl: HttpRatingRemote): RatingRemote
     @Binds abstract fun bindScheduler(impl: WorkManagerRatingScheduler): RatingSubmissionScheduler
     @Binds @IntoSet abstract fun bindAccountScoped(impl: DefaultOrderRatingRepository): AccountScopedStore
