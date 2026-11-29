@@ -138,8 +138,8 @@ class CheckoutOrderHttpEmulatorTest {
                     assertFalse(room.cartDao().getCart(user.uid)!!.items.isEmpty())
                     val pending=room.checkoutIntentDao().unresolved(user.uid)!!
                     assertEquals("UNKNOWN",pending.state)
-                    compose.onNode(hasScrollAction()).performScrollToNode(hasText("Consultar resultado"))
-                    compose.onNodeWithText("Consultar resultado").performClick()
+                    compose.onNode(hasScrollAction()).performScrollToNode(hasText("Consultar ahora"))
+                    compose.onNodeWithText("Consultar ahora").performClick()
                 }
                 compose.waitUntil(25000){model.uiState.value.confirmation is CheckoutConfirmation.Success}
                 val success=model.uiState.value.confirmation as CheckoutConfirmation.Success

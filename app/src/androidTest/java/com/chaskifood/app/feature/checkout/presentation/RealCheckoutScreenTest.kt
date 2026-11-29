@@ -139,10 +139,10 @@ class RealCheckoutScreenTest {
         compose.runOnIdle { model.confirm();assertEquals(1,repository.confirms) }
         compose.onNodeWithText("Verificando confirmación. No vuelvas a enviar otra compra.").assertIsDisplayed()
         compose.runOnIdle { repository.confirmGate!!.complete(Unit) }
-        compose.onNodeWithText("Consultar resultado").assertIsDisplayed()
+        compose.onNodeWithText("Consultar ahora").assertIsDisplayed()
         compose.runOnIdle { repository.orderResult=CheckoutConfirmation.Success(OrderReceipt("order-local",
             "00000000-0000-0000-0000-000000000001",quote.acceptedPurchase!!,System.currentTimeMillis()),true) }
-        compose.onNodeWithText("Consultar resultado").performClick()
+        compose.onNodeWithText("Consultar ahora").performClick()
         // HU17: la confirmación recuperada muestra «Pedido enviado» y «Ver mi pedido» abre el ID completo.
         compose.onNodeWithText("Pedido enviado").assertIsDisplayed()
         compose.onNodeWithText("Recibimos tu pedido").assertIsDisplayed()
@@ -158,7 +158,7 @@ class RealCheckoutScreenTest {
         repository.pendingOrder=CheckoutConfirmation.Pending("original")
         val model=CheckoutViewModel(repository,SystemCheckoutClock())
         compose.setContent { ChaskiTheme { RealCheckoutScreen({}, {}, {}, viewModel=model,recoveryOnly=true) } }
-        compose.onNodeWithText("Consultar resultado").assertIsDisplayed()
+        compose.onNodeWithText("Consultar ahora").assertIsDisplayed()
         compose.onNodeWithText("Reintentar intento original").assertDoesNotExist()
         compose.onNode(hasText("Confirmar pedido") and hasClickAction()).assertDoesNotExist()
         compose.runOnIdle { assertEquals(0,repository.reviews);assertEquals(0,repository.confirms) }
@@ -170,7 +170,7 @@ class RealCheckoutScreenTest {
         compose.setContent { ChaskiTheme { CheckoutConfirmationPanel(state.value,{recoveries++},{},{reviews++}) } }
         compose.onNodeWithText("Volver a comprobar").performClick()
         compose.runOnIdle { assertEquals(1,reviews);state.value=CheckoutConfirmation.Conflict("original") }
-        compose.onNodeWithText("Consultar resultado").performClick()
+        compose.onNodeWithText("Consultar ahora").performClick()
         compose.runOnIdle { assertEquals(1,recoveries);state.value=CheckoutConfirmation.Rejected("original",OrderRejection.QUOTE_EXPIRED) }
         compose.onNodeWithText("Revisar nuevamente").assertIsDisplayed()
     }

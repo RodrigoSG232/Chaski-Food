@@ -115,7 +115,7 @@ fun RealCheckoutScreen(
                         onRecover = { authorize { viewModel.recover() } },
                         onRetry = if (recoveryOnly) null else ({ authorize { viewModel.retryOriginal() } }),
                         onReview = if (recoveryOnly) null else ({ authorize { viewModel.review() } }),
-                        onOpenOrder = onOpenOrder)
+                        onOpenOrder = onOpenOrder, autoRecovery = state.autoRecovery)
                 }
                 recoveryOnly -> item("no-pending") {
                     CheckoutMessage("No tienes una confirmación pendiente de recuperar en este dispositivo.")
@@ -310,7 +310,8 @@ private fun CheckoutAmountRow(label: String, minor: Long, bold: Boolean = false)
 
 @Composable
 internal fun CheckoutConfirmationPanel(state: CheckoutConfirmation, onRecover: () -> Unit,
-    onRetry: (() -> Unit)?, onReview: (() -> Unit)?, onOpenOrder: (String) -> Unit = {}) {
+    onRetry: (() -> Unit)?, onReview: (() -> Unit)?, onOpenOrder: (String) -> Unit = {},
+    autoRecovery: com.chaskifood.app.feature.checkout.domain.AutoRecovery? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd)) {
         when (state) {
             CheckoutConfirmation.Working -> { CircularProgressIndicator(); CheckoutMessage("Verificando confirmación. No vuelvas a enviar otra compra.") }
@@ -318,14 +319,26 @@ internal fun CheckoutConfirmationPanel(state: CheckoutConfirmation, onRecover: (
                 OrderSentPanel(state.receipt.orderId, state.receipt.status.name, state.receipt.accepted.storeName,
                     state.receipt.accepted.amounts.totalMinor, state.cartConsumed, onOpenOrder)
             }
+            // HU31 (b6Uth): uncertain is NOT failed. The automatic recovery only reads (GET) the original attempt; it never
+            // creates orders, quotes or payments and never re-sends it. No notification is promised for its result.
             is CheckoutConfirmation.Pending -> {
-                CheckoutMessage("Resultado pendiente de verificar. Conservamos el intento original y tu carrito.")
-                ChaskiButton("Consultar resultado", onClick = onRecover)
+                CheckoutMessage("Resultado incierto: aún no sabemos si la compra se registró. No es una compra fallida; " +
+                    "conservamos el intento original y tu carrito.")
+                CheckoutMessage(when (autoRecovery) {
+                    com.chaskifood.app.feature.checkout.domain.AutoRecovery.SCHEDULED ->
+                        "Lo consultaremos automáticamente cuando haya conexión, sin volver a enviar la compra. " +
+                            "Vuelve a esta pantalla para ver el resultado."
+                    com.chaskifood.app.feature.checkout.domain.AutoRecovery.EXHAUSTED ->
+                        "Ya no lo consultaremos automáticamente. Puedes consultarlo cuando quieras."
+                    null -> "Consulta el resultado antes de intentar otra compra."
+                })
+                ChaskiButton("Consultar ahora", onClick = onRecover)
                 if (onRetry != null) ChaskiButton("Reintentar intento original", onClick = onRetry, variant = ChaskiButtonVariant.Outlined)
             }
             is CheckoutConfirmation.Conflict -> {
-                CheckoutMessage("El intento presenta un conflicto. No se creará otra compra automáticamente.")
-                ChaskiButton("Consultar resultado", onClick = onRecover)
+                CheckoutMessage("El intento requiere revisión: la respuesta no coincide con lo que guardamos. " +
+                    "No se creará otra compra automáticamente ni se descontará tu carrito.")
+                ChaskiButton("Consultar ahora", onClick = onRecover)
             }
             is CheckoutConfirmation.Rejected -> {
                 val reason = when (state.reason) {

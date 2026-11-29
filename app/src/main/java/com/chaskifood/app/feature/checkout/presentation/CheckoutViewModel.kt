@@ -2,6 +2,8 @@ package com.chaskifood.app.feature.checkout.presentation
 
 import androidx.lifecycle.SavedStateHandle
 import com.chaskifood.app.feature.checkout.domain.CheckoutConfirmation
+import com.chaskifood.app.feature.checkout.domain.AutoRecovery
+import com.chaskifood.app.feature.checkout.domain.CheckoutAutoRecovery
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.chaskifood.app.feature.checkout.domain.CheckoutRepository
@@ -32,10 +34,17 @@ data class CheckoutUiState(
     val paymentMethod: CheckoutPaymentMethod? = null,
     val acceptedPriceChanges: Boolean = false,
     val confirmation: CheckoutConfirmation = CheckoutConfirmation.None,
+    /** HU31: only meaningful while [confirmation] is Pending/Conflict for that intent. */
+    val autoRecovery: AutoRecovery? = null,
 ) {
     val reviewComplete: Boolean get() = (result as? CheckoutReviewResult.Ready)?.let {
         paymentMethod != null && (!it.quote.hasPriceChanges || acceptedPriceChanges)
     } == true
+}
+
+/** Tests and previews without WorkManager: nothing is promised automatically. */
+private object NoAutoRecovery : CheckoutAutoRecovery {
+    override suspend fun status(intentId: String) = AutoRecovery.EXHAUSTED
 }
 
 @HiltViewModel
@@ -44,6 +53,7 @@ class CheckoutViewModel @Inject constructor(
     private val repository: CheckoutRepository,
     private val clock: CheckoutClock,
     private val savedState: SavedStateHandle = SavedStateHandle(),
+    private val autoRecovery: CheckoutAutoRecovery = NoAutoRecovery,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(CheckoutUiState())
     val uiState = _uiState.asStateFlow()
@@ -273,7 +283,8 @@ class CheckoutViewModel @Inject constructor(
                 else -> null
             }
             if (id != null) { savedState["order_owner"] = expected.ownerUid; savedState["order_intent"] = id }
-            _uiState.value = _uiState.value.copy(confirmation = result,
+            val recovery = (result as? CheckoutConfirmation.Pending)?.let { autoRecovery.status(it.intentId) }
+            _uiState.value = _uiState.value.copy(confirmation = result, autoRecovery = recovery,
                 acceptedPriceChanges = if (result == CheckoutConfirmation.None) _uiState.value.acceptedPriceChanges else false)
             if (result == CheckoutConfirmation.None && pendingReview) startReview(current)
             else if (result != CheckoutConfirmation.None) pendingReview = false
