@@ -18,7 +18,17 @@ import javax.inject.Inject
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
     private val authRepository: AuthRepository,
+    private val unsentRatings: com.chaskifood.app.feature.rating.domain.UnsentRatings =
+        com.chaskifood.app.feature.rating.domain.UnsentRatings { 0 },
 ) : ViewModel() {
+
+    /** HU27: before signing out, warn when this account has ratings not yet confirmed (they are removed locally). */
+    fun checkBeforeSignOut(warn: (Int) -> Unit, proceed: () -> Unit) {
+        viewModelScope.launch {
+            val count = runCatching { unsentRatings.count() }.getOrDefault(0)
+            if (count > 0) warn(count) else proceed()
+        }
+    }
 
     val currentUser: StateFlow<AuthUser?> = authRepository.currentUserFlow
         .stateIn(

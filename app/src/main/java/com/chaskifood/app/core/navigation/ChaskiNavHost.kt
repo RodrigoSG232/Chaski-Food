@@ -60,7 +60,7 @@ import com.chaskifood.app.feature.main.presentation.MainScreen
 import com.chaskifood.app.feature.profile.presentation.ProfileSettingsScreen
 import com.chaskifood.app.feature.onboarding.presentation.OnboardingScreen
 import com.chaskifood.app.feature.orders.presentation.BuyerTrackingScreen
-import com.chaskifood.app.feature.orders.presentation.OrderRatingScreen
+import com.chaskifood.app.feature.rating.presentation.OrderRatingScreen
 import com.chaskifood.app.feature.profile.presentation.AddLocationScreen
 import com.chaskifood.app.feature.profile.presentation.LinkSocialAccountsScreen
 import com.chaskifood.app.feature.profile.presentation.LocationPickerScreen
@@ -616,7 +616,9 @@ fun ChaskiNavHost(
                 arguments = listOf(navArgument("orderId") { type = NavType.StringType })) {
                 val notificationRefresh by it.savedStateHandle.getStateFlow<String?>("notificationRefresh",null).collectAsStateWithLifecycle()
                 BuyerOrderDetailScreen(onBack = { navController.popBackStack() },notificationRefresh=notificationRefresh,
-                    onTrack = { orderId -> navController.navigateToOrderTracking(orderId) })
+                    onTrack = { orderId -> navController.navigateToOrderTracking(orderId) },
+                    onRate = { orderId -> navController.navigate(ChaskiDestinations.ORDER_RATING.replace("{orderId}", Uri.encode(orderId))) {
+                        launchSingleTop = true } })
             }
             protectedComposable(access, navController, ChaskiDestinations.CHECKOUT) {
                 RealCheckoutScreen(
@@ -647,13 +649,10 @@ fun ChaskiNavHost(
                     else navController.navigateToOrderDetail(id)
                 })
             }
-            protectedComposable(access, navController, ChaskiDestinations.ORDER_RATING) {
-                OrderRatingScreen(
-                    onNext = {
-                        navController.popBackStack(ChaskiDestinations.MAIN, inclusive = false)
-                    },
-                    onBack = { navController.popBackStack() },
-                )
+            // HU27: real rating of a COMPLETED order; opened only from the order detail with the full orderId.
+            protectedComposable(access, navController, ChaskiDestinations.ORDER_RATING,
+                arguments = listOf(navArgument("orderId") { type = NavType.StringType })) {
+                OrderRatingScreen(onBack = { navController.popBackStack() })
             }
             protectedComposable(access, navController, ChaskiDestinations.PROFILE_PAYMENTS) {
                 androidx.compose.material3.Scaffold(
@@ -760,9 +759,7 @@ fun ChaskiNavHost(
 }
 
 // These destinations currently display local sample data, without a purchase/order backend.
-private val demoDestinations = setOf(
-    ChaskiDestinations.ORDER_RATING,
-)
+private val demoDestinations = emptySet<String>()
 
 /** Mantiene las opciones de cliente intactas y la navegación comercial también en destinos personales. */
 @Composable

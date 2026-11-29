@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -101,12 +102,20 @@ fun AccountScreen(
     val access = LocalNavigationAccess.current
     val observed = access?.states?.collectAsStateWithLifecycle()?.value
     val resolved = access?.current()?.takeIf { it.origin == observed?.origin }?.resolution as? AccessResolution.Resolved
+    var unsent by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<Int?>(null) }
+    unsent?.let { count ->
+        UnsentRatingsDialog(count, onDismiss = { unsent = null }) {
+            unsent = null
+            authorize { viewModel.signOut { protected -> ProfileViewModel.warnIfUnprotected(context, protected); onSignOut() } }
+        }
+    }
     AccountContent(currentUser, if (access == null) currentUser?.isAdmin == true else resolved?.identity?.isAdmin == true,
         resolved?.experience ?: CommercialExperience.CLIENT,
         onOpenProfileInfo, onOpenSecurity, onOpenPaymentMethods, onOpenLocations, onOpenSocialAccounts, onOpenReferral,
         onOpenBusiness, onOpenStoreOperations, onOpenManageCatalog, onOpenStoreProductConfiguration,
         onOpenAdminReview, onOpenAdminSupervision, onOpenAdminAuditLog,
-        { authorize { viewModel.signOut { protected -> ProfileViewModel.warnIfUnprotected(context, protected); onSignOut() } } },
+        { authorize { viewModel.checkBeforeSignOut(warn = { unsent = it }) {
+            viewModel.signOut { protected -> ProfileViewModel.warnIfUnprotected(context, protected); onSignOut() } } } },
         modifier, onRecoverPurchase, onOpenMyPurchases, onOpenAdminPickupIncidents, onOpenAdminCollectionReviews,
         verification = verification, onResendVerification = verificationModel::resend, onConfirmVerified = verificationModel::confirmVerified)
 }
@@ -248,6 +257,7 @@ internal fun AccountContent(
                 titleColor = ChaskiAdminAccent,
                 onClick = onOpenAdminCollectionReviews,
             )
+
         }
 
         AccountMenuItem(
@@ -423,4 +433,15 @@ private fun AccountMenuItem(
 @Preview(showBackground = true, widthDp = 320, heightDp = 800, fontScale = 1.3f)
 @Composable private fun AccountCommercialAdminPreview() {
     ChaskiTheme { AccountContent(verifiedAdmin = true, experience = CommercialExperience.OWNER) }
+}
+
+/** HU27: an unsent rating is only on this phone; signing out removes it (it may already be stored if a send was in flight). */
+@Composable
+internal fun UnsentRatingsDialog(count: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    androidx.compose.material3.AlertDialog(onDismissRequest = onDismiss,
+        title = { Text("Tienes valoraciones sin enviar") },
+        text = { Text(if (count == 1) "Una valoración todavía no se confirmó. Si cierras sesión, se descartará de este teléfono."
+            else "$count valoraciones todavía no se confirmaron. Si cierras sesión, se descartarán de este teléfono.") },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onConfirm) { Text("Cerrar sesión") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancelar") } })
 }

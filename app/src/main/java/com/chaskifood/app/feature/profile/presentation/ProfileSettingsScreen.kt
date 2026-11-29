@@ -61,6 +61,13 @@ fun ProfileSettingsScreen(
     val currentUser by viewModel.currentUser.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
+    var unsentRatings by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<Int?>(null) }
+    unsentRatings?.let { count ->
+        UnsentRatingsDialog(count, onDismiss = { unsentRatings = null }) {
+            unsentRatings = null
+            viewModel.signOut { protected -> ProfileViewModel.warnIfUnprotected(context, protected); onSignOut() }
+        }
+    }
 
     var name by rememberSaveable { mutableStateOf("") }
     var draftUserId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -168,9 +175,11 @@ fun ProfileSettingsScreen(
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xFFD32F2F))
                     .clickable {
-                        viewModel.signOut { protected ->
-                            ProfileViewModel.warnIfUnprotected(context, protected)
-                            onSignOut()
+                        viewModel.checkBeforeSignOut(warn = { unsentRatings = it }) {
+                            viewModel.signOut { protected ->
+                                ProfileViewModel.warnIfUnprotected(context, protected)
+                                onSignOut()
+                            }
                         }
                     }
                     .padding(vertical = ChaskiDimens.SpacingLg, horizontal = 48.dp),
