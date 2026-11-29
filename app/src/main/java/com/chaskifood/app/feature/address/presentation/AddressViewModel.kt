@@ -55,9 +55,11 @@ class AddressViewModel @Inject constructor(
                 change(_uiState.value.copy(optionsId = action.id))
             }
             is AddressAction.SetDefault -> if (hasAddress(action.id)) {
+                val key = "default|${action.id}"
+                val operationId = savedEditor.operationIdFor(key)
                 launchOperation(
-                    request = { repository.setDefaultAddress(action.id) },
-                    success = { change(_uiState.value.copy(optionsId = null,
+                    request = { repository.setDefaultAddress(action.id, operationId) },
+                    success = { savedEditor.completeOperation(key); change(_uiState.value.copy(optionsId = null,
                         message = "Predeterminada actualizada. La selección para esta compra se conserva.")) },
                 )
             }
@@ -107,7 +109,7 @@ class AddressViewModel @Inject constructor(
     /** Cambiar un punto fuera del selector siempre invalida su confirmación. */
     internal fun changeLocation(location: AddressCoordinates?) {
         val editor = editableEditor() ?: return
-        change(_uiState.value.copy(editor = editor.copy(
+        change(_uiState.value.copy(editor = editor.edited().copy(
             draft = editor.draft.withLocation(location), dirty = true, errors = emptyMap(),
         )))
     }
@@ -217,7 +219,7 @@ class AddressViewModel @Inject constructor(
             AddressField.INSTRUCTIONS -> editor.draft.copy(instructions = action.value)
             AddressField.LOCATION -> return
         }
-        change(_uiState.value.copy(editor = editor.copy(draft = draft, dirty = true,
+        change(_uiState.value.copy(editor = editor.edited().copy(draft = draft, dirty = true,
             errors = AddressValidator.validate(draft).errors), message = null))
     }
 
@@ -233,13 +235,15 @@ class AddressViewModel @Inject constructor(
             change(_uiState.value.copy(editor = editor.copy(errors = validation.errors)))
             return
         }
-        val pending = editor.copy(draft = validation.normalizedDraft,
-            pendingCreate = editor.addressId == null, errors = emptyMap())
+        // A normalized draft that differs from the attempted one is a new change: new operation id (D-D5).
+        val base = if (editor.attempted && validation.normalizedDraft != editor.draft) editor.edited() else editor
+        val pending = base.copy(draft = validation.normalizedDraft,
+            pendingCreate = editor.addressId == null, errors = emptyMap(), attempted = editor.addressId != null)
         change(_uiState.value.copy(editor = pending))
         launchOperation(
             request = {
                 if (pending.addressId == null) repository.createAddress(pending.draft, pending.operationId)
-                else repository.updateAddress(pending.addressId, pending.draft)
+                else repository.updateAddress(pending.addressId, pending.draft, pending.operationId)
             },
             success = { change(_uiState.value.copy(editor = null, message = "Dirección guardada.")) },
             failure = if (pending.addressId == null)
@@ -267,10 +271,12 @@ class AddressViewModel @Inject constructor(
             change(state.copy(message = "Elige una nueva predeterminada antes de eliminar."))
             return
         }
+        val replacement = if (needsReplacement) deletion.replacementId else null
+        val key = "delete|${deletion.addressId}|${replacement.orEmpty()}"
+        val operationId = savedEditor.operationIdFor(key)
         launchOperation(
-            request = { repository.deleteAddress(deletion.addressId,
-                if (needsReplacement) deletion.replacementId else null) },
-            success = { change(_uiState.value.copy(deletion = null,
+            request = { repository.deleteAddress(deletion.addressId, replacement, operationId) },
+            success = { savedEditor.completeOperation(key); change(_uiState.value.copy(deletion = null,
                 message = _uiState.value.message ?: "Dirección eliminada.")) },
             failure = "No pudimos confirmar el borrado. Revisa la lista antes de reintentar.",
         )

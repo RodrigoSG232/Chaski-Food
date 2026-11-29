@@ -110,6 +110,36 @@ class AddressViewModelTest {
         assertFalse(vm.uiState.value.busy)
     }
 
+    // D-D5 (HU04): retries of the same change reuse the operation id; a modified change never does.
+    @Test fun `reintentar la misma edicion reutiliza el operationId y editar despues genera otro`() = runTest {
+        val repo = FakeRepository().apply { updateResult = ApiResult.Failure("sin respuesta") }
+        val vm = model(repo)
+        runCurrent()
+        vm.onAction(AddressAction.Edit("a")); vm.onAction(AddressAction.ChangeText(AddressField.LABEL, "Casa nueva"))
+        vm.onAction(AddressAction.Save); runCurrent()
+        vm.onAction(AddressAction.Save); runCurrent()
+        assertEquals(2, repo.operationIds.size); assertEquals(repo.operationIds[0], repo.operationIds[1])
+        vm.onAction(AddressAction.ChangeText(AddressField.LABEL, "Casa otra"))
+        vm.onAction(AddressAction.Save); runCurrent()
+        assertNotEquals(repo.operationIds[1], repo.operationIds[2])
+    }
+
+    @Test fun `predeterminar reintenta con el mismo id y uno confirmado se libera`() = runTest {
+        val repo = FakeRepository().apply { defaultResult = ApiResult.Failure("sin respuesta") }
+        val handle = SavedStateHandle()
+        val vm = model(repo, handle)
+        runCurrent()
+        vm.onAction(AddressAction.SetDefault("b")); runCurrent()
+        val restored = model(repo, handle) // same task restored: the pending operation keeps its id
+        runCurrent()
+        restored.onAction(AddressAction.SetDefault("b")); runCurrent()
+        assertEquals(repo.operationIds[0], repo.operationIds[1])
+        repo.defaultResult = ApiResult.Success(Unit)
+        restored.onAction(AddressAction.SetDefault("b")); runCurrent()
+        restored.onAction(AddressAction.SetDefault("b")); runCurrent()
+        assertEquals(repo.operationIds[1], repo.operationIds[2]); assertNotEquals(repo.operationIds[2], repo.operationIds[3])
+    }
+
     @Test fun `predeterminada usa repositorio y no altera seleccion anticipadamente`() = runTest {
         val repo = FakeRepository()
         val vm = model(repo)
@@ -391,6 +421,8 @@ class AddressViewModelTest {
         val defaults = mutableListOf<String>()
         val deleted = mutableListOf<Pair<String, String?>>()
         var beforeWrite: suspend () -> Unit = {}
+        val operationIds = mutableListOf<String>()
+        var defaultResult: ApiResult<Unit> = ApiResult.Success(Unit)
         var selectResult: ApiResult<Unit> = ApiResult.Success(Unit)
         var deleteResult: ApiResult<Unit> = ApiResult.Success(Unit)
         var createResult: ApiResult<Address> = ApiResult.Success(address("new"))
@@ -406,20 +438,20 @@ class AddressViewModelTest {
             beforeWrite()
             return createResult
         }
-        override suspend fun updateAddress(addressId: String, draft: AddressDraft): ApiResult<Address> {
-            updates += addressId to draft
+        override suspend fun updateAddress(addressId: String, draft: AddressDraft, operationId: String): ApiResult<Address> {
+            updates += addressId to draft; operationIds += operationId
             beforeWrite()
             return updateResult
         }
-        override suspend fun deleteAddress(addressId: String, replacementDefaultAddressId: String?): ApiResult<Unit> {
-            deleted += addressId to replacementDefaultAddressId
+        override suspend fun deleteAddress(addressId: String, replacementDefaultAddressId: String?, operationId: String): ApiResult<Unit> {
+            deleted += addressId to replacementDefaultAddressId; operationIds += operationId
             beforeWrite()
             return deleteResult
         }
-        override suspend fun setDefaultAddress(addressId: String): ApiResult<Unit> {
-            defaults += addressId
+        override suspend fun setDefaultAddress(addressId: String, operationId: String): ApiResult<Unit> {
+            defaults += addressId; operationIds += operationId
             beforeWrite()
-            return ApiResult.Success(Unit)
+            return defaultResult
         }
         override suspend fun selectAddress(addressId: String): ApiResult<Unit> {
             selected += addressId

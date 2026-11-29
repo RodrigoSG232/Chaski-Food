@@ -79,23 +79,23 @@ class FirebaseAddressRepository @Inject constructor(
             remote.create(uid, normalized, operationId) { checkSession(session) }
         }
 
-    override suspend fun updateAddress(addressId: String, draft: AddressDraft): ApiResult<Address> =
+    override suspend fun updateAddress(addressId: String, draft: AddressDraft, operationId: String): ApiResult<Address> =
         authenticated { session, uid ->
             requireDocumentId(addressId)
-            remote.update(uid, addressId, validDraft(draft)) { checkSession(session) }
+            remote.update(uid, addressId, validDraft(draft), operationId) { checkSession(session) }
         }
 
-    override suspend fun deleteAddress(addressId: String, replacementDefaultAddressId: String?): ApiResult<Unit> =
+    override suspend fun deleteAddress(addressId: String, replacementDefaultAddressId: String?, operationId: String): ApiResult<Unit> =
         authenticated { session, uid ->
             requireDocumentId(addressId)
             replacementDefaultAddressId?.let(::requireDocumentId)
-            remote.delete(uid, addressId, replacementDefaultAddressId) { checkSession(session) }
+            remote.delete(uid, addressId, replacementDefaultAddressId, operationId) { checkSession(session) }
         }
 
-    override suspend fun setDefaultAddress(addressId: String): ApiResult<Unit> =
+    override suspend fun setDefaultAddress(addressId: String, operationId: String): ApiResult<Unit> =
         authenticated { session, uid ->
             requireDocumentId(addressId)
-            remote.setDefault(uid, addressId) { checkSession(session) }
+            remote.setDefault(uid, addressId, operationId) { checkSession(session) }
         }
 
     override suspend fun selectAddress(addressId: String): ApiResult<Unit> =

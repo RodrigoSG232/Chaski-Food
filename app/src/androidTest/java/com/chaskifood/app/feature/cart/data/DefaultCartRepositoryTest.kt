@@ -168,9 +168,9 @@ private class TestAddresses : AddressRepository {
         (state.value as AddressBookState.Ready).book.copy(selectedAddressId = id)) }
     fun owner(uid: String) { state.value = AddressBookState.Ready(AddressBook(uid, listOf(first), first.id, first.id)) }
     override suspend fun createAddress(draft: AddressDraft, operationId: String): ApiResult<Address> = error("unused")
-    override suspend fun updateAddress(addressId: String, draft: AddressDraft): ApiResult<Address> = error("unused")
-    override suspend fun deleteAddress(addressId: String, replacementDefaultAddressId: String?): ApiResult<Unit> = error("unused")
-    override suspend fun setDefaultAddress(addressId: String): ApiResult<Unit> = error("unused")
+    override suspend fun updateAddress(addressId: String, draft: AddressDraft, operationId: String): ApiResult<Address> = error("unused")
+    override suspend fun deleteAddress(addressId: String, replacementDefaultAddressId: String?, operationId: String): ApiResult<Unit> = error("unused")
+    override suspend fun setDefaultAddress(addressId: String, operationId: String): ApiResult<Unit> = error("unused")
     override suspend fun selectAddress(addressId: String): ApiResult<Unit> = error("unused")
 }
 

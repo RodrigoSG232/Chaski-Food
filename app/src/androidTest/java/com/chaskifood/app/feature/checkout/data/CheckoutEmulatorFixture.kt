@@ -358,9 +358,9 @@ internal class TestCheckoutAddresses : AddressRepository {
             address?.id, address?.id))
     }
     override suspend fun createAddress(draft: AddressDraft, operationId: String): ApiResult<Address> = error("unused")
-    override suspend fun updateAddress(addressId: String, draft: AddressDraft): ApiResult<Address> = error("unused")
-    override suspend fun deleteAddress(addressId: String, replacementDefaultAddressId: String?): ApiResult<Unit> = error("unused")
-    override suspend fun setDefaultAddress(addressId: String): ApiResult<Unit> = error("unused")
+    override suspend fun updateAddress(addressId: String, draft: AddressDraft, operationId: String): ApiResult<Address> = error("unused")
+    override suspend fun deleteAddress(addressId: String, replacementDefaultAddressId: String?, operationId: String): ApiResult<Unit> = error("unused")
+    override suspend fun setDefaultAddress(addressId: String, operationId: String): ApiResult<Unit> = error("unused")
     override suspend fun selectAddress(addressId: String): ApiResult<Unit> = error("unused")
 }
 

@@ -167,9 +167,9 @@ private class FakeCheckoutAddresses : AddressRepository {
         emitAll(states)
     }
     override suspend fun createAddress(draft: AddressDraft, operationId: String): ApiResult<Address> = error("No usado")
-    override suspend fun updateAddress(addressId: String, draft: AddressDraft): ApiResult<Address> = error("No usado")
-    override suspend fun deleteAddress(addressId: String, replacementDefaultAddressId: String?): ApiResult<Unit> = error("No usado")
-    override suspend fun setDefaultAddress(addressId: String): ApiResult<Unit> = error("No usado")
+    override suspend fun updateAddress(addressId: String, draft: AddressDraft, operationId: String): ApiResult<Address> = error("No usado")
+    override suspend fun deleteAddress(addressId: String, replacementDefaultAddressId: String?, operationId: String): ApiResult<Unit> = error("No usado")
+    override suspend fun setDefaultAddress(addressId: String, operationId: String): ApiResult<Unit> = error("No usado")
     override suspend fun selectAddress(addressId: String): ApiResult<Unit> = error("No usado")
 }
 
