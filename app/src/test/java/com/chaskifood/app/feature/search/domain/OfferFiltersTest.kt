@@ -44,6 +44,14 @@ class OfferFiltersTest {
         assertEquals(results.products, results.filteredBy(OfferFilters()).products) // DEFAULT keeps the search order
     }
 
+    @Test fun `fastest preparation orders HU10 bounds 1 and 1440 and breaks ties by name`() {
+        val bounds = OfferSearchResults(stores = listOf(store("near", 0.8)), products = listOf(
+            product("slow", "near", 10.0, 1440), product("z", "near", 10.0, 1, name = "Zeta"),
+            product("y", "near", 10.0, 1, name = "Alfa"), product("mid", "near", 10.0, 30)))
+        assertEquals(listOf("y", "z", "mid", "slow"),
+            bounds.filteredBy(OfferFilters(sort = OfferSort.FASTEST_PREPARATION)).products.map { it.id })
+    }
+
     @Test fun `a product whose store has no distance goes last instead of using an invented distance`() {
         val orphan = results.copy(products = results.products + product("z", "unknown", 1.0, 1))
         assertEquals("z", orphan.filteredBy(OfferFilters(sort = OfferSort.NEAREST_STORE)).products.last().id)

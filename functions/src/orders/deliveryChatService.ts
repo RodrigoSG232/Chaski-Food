@@ -1,7 +1,7 @@
 import { DocumentReference, Firestore, Timestamp, Transaction } from "firebase-admin/firestore";
 import { buyerOrderId } from "./buyerOrdersPolicy";
 import { OrderHttpError } from "./orderRequest";
-import { ChatMessageRequest, chatIdFor, chatShouldBeOpen, MAX_MESSAGES_PER_CHAT, projectChat, projectMessage } from "./deliveryChatPolicy";
+import { assertExpectedChat, ChatMessageRequest, chatIdFor, chatShouldBeOpen, MAX_MESSAGES_PER_CHAT, projectChat, projectMessage } from "./deliveryChatPolicy";
 
 /**
  * HU25: buyer side of the delivery conversation. The server decides buyerUid, riderId, chat state, sender, time and a
@@ -35,7 +35,9 @@ export class DeliveryChatService {
       const { id, order } = await this.ownOrder(tx, uid, rawId);
       const assignment = order.riderIntegration?.assignment;
       if (!assignment || !chatShouldBeOpen(order)) throw new OrderHttpError("CHAT_CLOSED", 409);
-      const chatRef = this.db.doc(`delivery_chats/${chatIdFor(id, assignment)}`);
+      const chatId = chatIdFor(id, assignment);
+      assertExpectedChat(request, chatId);
+      const chatRef = this.db.doc(`delivery_chats/${chatId}`);
       const messageRef = chatRef.collection("messages").doc(`BUYER_${request.clientMessageId}`);
       const [chatSnap, messageSnap] = await Promise.all([tx.get(chatRef), tx.get(messageRef)]);
       const chat = chatSnap.data(), existing = messageSnap.data();
@@ -55,18 +57,27 @@ export class DeliveryChatService {
   }
 }
 
+export function closesDeliveryChat(eventType: string): boolean {
+  return eventType === "ASSIGNMENT_RELEASED" || eventType.startsWith("COMPLETED_");
+}
+
+export function deliveryChatRef(db: Firestore, orderId: string, assignment: { id: string; version: number }): DocumentReference {
+  return db.doc(`delivery_chats/${chatIdFor(orderId, assignment)}`);
+}
+
 /**
  * Lifecycle applied INSIDE the Rider event transaction (atomic with the order change): ASSIGNMENT_ACCEPTED opens the
- * chat of that assignment; ASSIGNMENT_RELEASED and COMPLETED_* close it. No reads are needed (deterministic ids).
+ * chat of that assignment (only while the flag is ENABLED); ASSIGNMENT_RELEASED and COMPLETED_* close it EVEN with the
+ * flag disabled, so a chat opened before a deactivation never stays OPEN. `chatExists` is read by the caller before
+ * any write (Firestore transactions require reads first); closing only updates an existing chat (no orphan docs).
  */
 export function applyDeliveryChatLifecycle(tx: Transaction, db: Firestore, enabled: boolean, order: Record<string, any>,
-  eventType: string, assignment: { id: string; version: number }, riderId: string | null, at: Timestamp) {
-  if (!enabled) return;
-  const ref: DocumentReference = db.doc(`delivery_chats/${chatIdFor(order.orderId, assignment)}`);
-  if (eventType === "ASSIGNMENT_ACCEPTED") tx.create(ref, { schemaVersion: 1, orderId: order.orderId, buyerUid: order.buyerUid,
+  eventType: string, assignment: { id: string; version: number }, riderId: string | null, at: Timestamp, chatExists: boolean) {
+  const ref = deliveryChatRef(db, order.orderId, assignment);
+  if (eventType === "ASSIGNMENT_ACCEPTED") { if (enabled) tx.create(ref, { schemaVersion: 1, orderId: order.orderId, buyerUid: order.buyerUid,
     riderId, assignment: { id: assignment.id, version: assignment.version }, status: "OPEN", messageCount: 0,
-    openedAt: at, updatedAt: at });
-  else if (eventType === "ASSIGNMENT_RELEASED" || eventType.startsWith("COMPLETED_"))
-    tx.set(ref, { status: "CLOSED", closedReason: eventType === "ASSIGNMENT_RELEASED" ? "RIDER_RELEASED" : "DELIVERY_FINISHED",
-      closedAt: at, updatedAt: at }, { merge: true });
+    openedAt: at, updatedAt: at }); }
+  else if (closesDeliveryChat(eventType) && chatExists)
+    tx.update(ref, { status: "CLOSED", closedReason: eventType === "ASSIGNMENT_RELEASED" ? "RIDER_RELEASED" : "DELIVERY_FINISHED",
+      closedAt: at, updatedAt: at });
 }

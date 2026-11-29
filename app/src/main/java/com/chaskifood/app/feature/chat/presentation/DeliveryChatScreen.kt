@@ -47,6 +47,10 @@ fun DeliveryChatScreen(onBack: () -> Unit, viewModel: DeliveryChatViewModel = hi
                     else "La entrega terminó. Esta conversación ya no admite mensajes.")
                 if (screen.reason == "RIDER_RELEASED") ChaskiButton("Actualizar", onClick = viewModel::refresh, variant = ChaskiButtonVariant.Outlined)
             }
+            ChatScreenState.AccessLost -> Column(Modifier.padding(ChaskiDimens.ScreenPadding)) {
+                Info("Ya no tienes acceso a esta conversación. Si se asignó otro repartidor, podrás escribirle en una conversación nueva.")
+                ChaskiButton("Actualizar", onClick = viewModel::refresh, variant = ChaskiButtonVariant.Outlined)
+            }
             is ChatScreenState.Error -> Column(Modifier.padding(ChaskiDimens.ScreenPadding)) {
                 Info(screen.message); ChaskiButton("Reintentar", onClick = viewModel::refresh)
             }

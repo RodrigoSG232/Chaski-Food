@@ -1,5 +1,6 @@
 package com.chaskifood.app.feature.business.data
 
+import com.chaskifood.app.core.firebase.FirebaseErrorMessages
 import com.chaskifood.app.feature.business.data.remote.CommercialMutation
 import com.chaskifood.app.feature.business.data.remote.CommercialBusiness
 import com.chaskifood.app.core.common.ApiResult
@@ -75,7 +76,7 @@ class FirebaseBusinessRepository @Inject constructor(
         catch (_: Exception) { trySend(ApiResult.Failure("No tienes permisos administrativos.")); close(); return@callbackFlow }
         val listener = collectionRef.addSnapshotListener { snapshot, error ->
             if (error != null) {
-                trySend(ApiResult.Failure(error.localizedMessage ?: "Error al consultar solicitudes.", error))
+                trySend(ApiResult.Failure(FirebaseErrorMessages.userMessage(error, "Error al consultar solicitudes."), error))
                 return@addSnapshotListener
             }
 
@@ -182,6 +183,8 @@ class FirebaseBusinessRepository @Inject constructor(
     private suspend fun <T> operation(block: suspend () -> T): ApiResult<T> = try {
         ApiResult.Success(block())
     } catch (cancelled: CancellationException) { throw cancelled }
+    // Firebase (texto técnico en inglés) se traduce; require/check y el cliente comercial ya traen mensajes en español.
+    catch (error: com.google.firebase.FirebaseException) { ApiResult.Failure(FirebaseErrorMessages.userMessage(error, "No se pudo completar la operación."), error) }
     catch (error: Exception) { ApiResult.Failure(error.message ?: "No se pudo completar la operación.", error) }
 
     override fun getAuditLogs(): Flow<ApiResult<List<AuditLog>>> = callbackFlow {
@@ -189,7 +192,7 @@ class FirebaseBusinessRepository @Inject constructor(
         catch (_: Exception) { trySend(ApiResult.Failure("No tienes permisos administrativos.")); close(); return@callbackFlow }
         val listener = auditLogsRef.addSnapshotListener { snapshot, error ->
             if (error != null) {
-                trySend(ApiResult.Failure(error.localizedMessage ?: "Error al consultar auditoría.", error))
+                trySend(ApiResult.Failure(FirebaseErrorMessages.userMessage(error, "Error al consultar auditoría."), error))
                 return@addSnapshotListener
             }
 

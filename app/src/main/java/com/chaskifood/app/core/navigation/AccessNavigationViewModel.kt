@@ -23,6 +23,16 @@ class AccessNavigationViewModel @Inject constructor(
         refreshJob?.cancel()
         if (enabled) context.invalidate()
     }
+    /** A1: segundo plano. No retira la autorizacion vigente; solo detiene renovaciones (la lease caduca a su hora). */
+    fun pause() {
+        refreshJob?.cancel()
+        if (enabled) context.pause()
+    }
+    /** A1/A4: primer plano o reconexion; single-flight con un refresco explicito en curso. */
+    fun resume(reason: String) {
+        if (!enabled || refreshJob?.isActive == true) return
+        context.resume(reason)
+    }
     val enabled = true // Authorization is enforced in every environment, including unavailable configuration.
     val states = combine(context.states, identity.states) { access, current ->
         if (access.origin == current.origin && (current.availability == IdentityAvailability.READY ||

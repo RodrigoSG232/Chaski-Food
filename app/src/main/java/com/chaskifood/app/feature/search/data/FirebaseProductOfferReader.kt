@@ -70,7 +70,9 @@ class FirebaseProductOfferReader @Inject constructor(
         ProductOfferReadResult.Unverified
     } catch (error: FirebaseFirestoreException) {
         when (error.code) {
-            FirebaseFirestoreException.Code.PERMISSION_DENIED,
+            // Las reglas niegan el get de un local, producto, categoría o configuración no públicos
+            // (local no ACTIVE, negocio no APPROVED): para el comprador equivale a "no disponible".
+            FirebaseFirestoreException.Code.PERMISSION_DENIED -> ProductOfferReadResult.Unavailable
             FirebaseFirestoreException.Code.UNAUTHENTICATED -> ProductOfferReadResult.PermissionDenied
             FirebaseFirestoreException.Code.UNAVAILABLE,
             FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,

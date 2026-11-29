@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Auth } from "firebase-admin/auth";
+import { Firestore } from "firebase-admin/firestore";
+import { CommercialAccessService } from "../src/access/commercialAccessService";
 import { verifyCommercialIdentity } from "../src/auth/verifyBuyerToken";
 import { digest, assignmentFrom, assertExclusive, CommercialAccessError, normalizedEmail, parseCommercialCommand } from "../src/access/commercialAccessPolicy";
 
@@ -46,4 +48,19 @@ test("claim administrativo anterior se rechaza", async () => {
 
 test("reintento no depende del orden de campos JSON", () => {
   assert.equal(digest({ action: "ASSIGN", body: { email: "e", revision: 1 } }), digest({ body: { revision: 1, email: "e" }, action: "ASSIGN" }));
+});
+
+test("CA34-10: PREPARE/APPROVE y revision administrativa exigen admin con correo verificado", async () => {
+  const touched: string[] = [];
+  const db = new Proxy({}, { get: (_t, k) => () => { touched.push(String(k)); throw new Error("no debe tocar Firestore"); } });
+  const auth = { getUser: async () => { touched.push("getUser"); throw new Error("no debe consultar Auth"); } };
+  const service = new CommercialAccessService(db as unknown as Firestore, auth as unknown as Auth);
+  const unverified = { uid: "a", email: "a@example.test", emailVerified: false, admin: true };
+  for (const action of ["PREPARE", "APPROVE"] as const) {
+    await assert.rejects(service.execute(unverified, { action, operationId: "op-1", expectedRevision: 0, businessId: "b", email: "u@example.test" }),
+      (e: unknown) => e instanceof CommercialAccessError && e.code === "FORBIDDEN");
+  }
+  await assert.rejects(service.assignmentRevision(unverified, "b"),
+    (e: unknown) => e instanceof CommercialAccessError && e.code === "FORBIDDEN");
+  assert.deepEqual(touched, []);
 });

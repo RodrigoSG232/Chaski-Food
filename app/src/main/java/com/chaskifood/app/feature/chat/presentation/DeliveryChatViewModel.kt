@@ -19,7 +19,8 @@ import javax.inject.Inject
 
 /** Local send state; only the server listener turns a message into "Enviado". */
 enum class SendState { SENDING, UNCERTAIN, REJECTED, OFFLINE }
-data class OutgoingMessage(val clientMessageId: String, val text: String, val state: SendState)
+/** [chatId]: conversation the message was written in; a retry never moves it to another one. */
+data class OutgoingMessage(val clientMessageId: String, val text: String, val state: SendState, val chatId: String)
 
 sealed interface ChatScreenState {
     data object Loading : ChatScreenState
@@ -29,10 +30,14 @@ sealed interface ChatScreenState {
     data class Closed(val reason: String?) : ChatScreenState
     data class Open(val riderName: String?, val messages: List<ChatMessage>, val hasOlder: Boolean) : ChatScreenState
     data class Error(val message: String) : ChatScreenState
+    /** The rules refused the listener: authorization lost (not a network error). Nothing of the chat is kept. */
+    data object AccessLost : ChatScreenState
 }
 
 data class DeliveryChatUiState(val screen: ChatScreenState = ChatScreenState.Loading, val outgoing: List<OutgoingMessage> = emptyList(),
-    val draft: String = "", val limitReached: Boolean = false, val online: Boolean = true)
+    val draft: String = "", val limitReached: Boolean = false, val online: Boolean = true,
+    /** D-B7: tras reconectar, el envío espera a que el backend confirme sesión, pedido, asignación y conversación. */
+    val revalidating: Boolean = false)
 
 @HiltViewModel
 class DeliveryChatViewModel @Inject constructor(
@@ -43,21 +48,35 @@ class DeliveryChatViewModel @Inject constructor(
     val state = _state.asStateFlow()
     private var listener: Job? = null
     private var chatId: String? = null
+    /** Conversation whose listener was refused: not reopened until the backend offers another one. */
+    private var lostChatId: String? = null
     private var limit = PAGE
 
     init {
-        viewModelScope.launch { network.online.collect { online -> _state.update { it.copy(online = online) } } }
+        viewModelScope.launch {
+            var previous: Boolean? = null
+            network.online.collect { online ->
+                val reconnected = previous == false && online
+                previous = online
+                _state.update { it.copy(online = online, revalidating = it.revalidating || reconnected) }
+                // D-B7: los mensajes autorizados siguen en memoria sin conexión; al volver la red se revalida con el
+                // backend y se retiran si la conversación se cerró, se liberó o cambió la asignación.
+                if (reconnected) refresh()
+            }
+        }
         refresh()
     }
 
     /** Re-reads availability (also after a release: a new assignment means a NEW conversation). */
     fun refresh() = viewModelScope.launch {
-        when (val r = repository.availability(orderId)) {
+        val r = repository.availability(orderId)
+        _state.update { it.copy(revalidating = false) }
+        when (r) {
             is ChatResult.Ok -> when (val a = r.value) {
                 ChatAvailability.Unavailable -> show(ChatScreenState.Unavailable)
                 ChatAvailability.NotStarted -> show(ChatScreenState.NotStarted)
                 is ChatAvailability.Closed -> show(ChatScreenState.Closed(a.reason))
-                is ChatAvailability.Open -> listen(a.chatId, a.riderName)
+                is ChatAvailability.Open -> if (a.chatId == lostChatId) show(ChatScreenState.AccessLost) else listen(a.chatId, a.riderName)
             }
             ChatResult.Unavailable -> show(ChatScreenState.Error("No pudimos abrir la conversación. Revisa tu conexión."))
             else -> show(ChatScreenState.Error("No tienes acceso a esta conversación."))
@@ -75,7 +94,10 @@ class DeliveryChatViewModel @Inject constructor(
         // Pending sends of ANOTHER conversation (previous assignment) never move to the new one.
         _state.update { it.copy(outgoing = emptyList(), limitReached = false) }
         listener = viewModelScope.launch {
-            repository.observe(id, limit).catch { show(ChatScreenState.Error("La conversación ya no está disponible.")) }.collect { snap ->
+            repository.observe(id, limit).catch { e ->
+                if (e is ChatAccessLost) { lostChatId = id; show(ChatScreenState.AccessLost); refresh() }
+                else show(ChatScreenState.Error("La conversación ya no está disponible."))
+            }.collect { snap ->
                 if (snap.status != "OPEN") { show(ChatScreenState.Closed(snap.closedReason)); return@collect }
                 val confirmed = snap.messages.mapNotNull { it.clientMessageId }.toSet()
                 _state.update { s -> s.copy(screen = ChatScreenState.Open(riderName, snap.messages, snap.hasOlder),
@@ -91,8 +113,9 @@ class DeliveryChatViewModel @Inject constructor(
 
     fun send() {
         val text = _state.value.draft.trim()
-        if (text.isEmpty() || _state.value.limitReached || _state.value.screen !is ChatScreenState.Open) return
-        val message = OutgoingMessage(UUID.randomUUID().toString(), text, SendState.SENDING)
+        val id = chatId
+        if (text.isEmpty() || id == null || _state.value.limitReached || _state.value.revalidating || _state.value.screen !is ChatScreenState.Open) return
+        val message = OutgoingMessage(UUID.randomUUID().toString(), text, SendState.SENDING, id)
         _state.update { it.copy(draft = "", outgoing = it.outgoing + message) }
         deliver(message)
     }
@@ -105,11 +128,11 @@ class DeliveryChatViewModel @Inject constructor(
         if (!_state.value.online) { mark(message.clientMessageId, SendState.OFFLINE); return } // nothing was sent
         mark(message.clientMessageId, SendState.SENDING)
         viewModelScope.launch {
-            when (val r = repository.send(orderId, message.clientMessageId, message.text)) {
+            when (val r = repository.send(orderId, message.chatId, message.clientMessageId, message.text)) {
                 is ChatResult.Ok -> Unit // the listener confirms it ("Enviado")
                 is ChatResult.Refused -> when (r.code) {
                     "CHAT_LIMIT_REACHED" -> { mark(message.clientMessageId, SendState.REJECTED); _state.update { it.copy(limitReached = true) } }
-                    "CHAT_CLOSED", "CHAT_UNAVAILABLE" -> { mark(message.clientMessageId, SendState.REJECTED); refresh() }
+                    "CHAT_CLOSED", "CHAT_UNAVAILABLE", "CHAT_CHANGED" -> { mark(message.clientMessageId, SendState.REJECTED); refresh() }
                     else -> mark(message.clientMessageId, SendState.REJECTED)
                 }
                 ChatResult.Unavailable -> mark(message.clientMessageId, SendState.UNCERTAIN)

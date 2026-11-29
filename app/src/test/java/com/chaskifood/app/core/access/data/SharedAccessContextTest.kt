@@ -305,4 +305,91 @@ class SharedAccessContextTest {
         assertFalse(context.currentState().resolution is AccessResolution.Resolved)
         assertEquals(1,reader.calls)
     }
+
+    // N3 · A1/A3/A4: ciclo de vida sin pantalla de verificacion innecesaria y sin prolongar permisos.
+    @Test fun `regreso rapido con lease vigente renueva sin carga ni token forzado`() = runTest {
+        val f = Fixture(this); runCurrent(); f.driver.login(); runCurrent()
+        val phases = mutableListOf<AccessContextPhase>()
+        backgroundScope.launch { f.context.states.collect { phases += it.phase } }; runCurrent()
+        f.context.pause(); advanceTimeBy(300); runCurrent()
+        assertEquals(1, f.reader.calls) // en segundo plano no hay renovaciones
+        val revision = f.driver.last.credentialRevision
+        assertTrue(f.context.resume("foreground")); runCurrent()
+        assertEquals(2, f.reader.calls); assertEquals(revision, f.driver.last.credentialRevision)
+        assertEquals(listOf(AccessContextPhase.RESOLVED), phases.distinct())
+    }
+    @Test fun `regreso rapido con lease proxima a vencer sigue usando su caducidad real`() = runTest {
+        val f = Fixture(this); runCurrent(); f.driver.login(); runCurrent()
+        f.context.pause(); advanceTimeBy(990); runCurrent()
+        val pending = CompletableDeferred<AccessFactsResult>()
+        f.reader.read = { pending.await() }
+        assertTrue(f.context.resume("foreground")); runCurrent()
+        advanceTimeBy(20); runCurrent() // vence la lease original mientras la renovacion espera
+        assertFalse(f.context.currentState().resolution is AccessResolution.Resolved)
+        pending.complete(checked(f.source.states.value, 6)); runCurrent()
+        assertFalse(f.context.currentState().resolution is AccessResolution.Resolved) // respuesta tardia: no restaura
+    }
+    @Test fun `regreso con lease vencida consulta de nuevo sin forzar token y muestra actualizacion`() = runTest {
+        val f = Fixture(this); runCurrent(); f.driver.login(); runCurrent()
+        f.context.pause(); advanceTimeBy(5_000); runCurrent()
+        assertFalse(f.context.currentState().resolution is AccessResolution.Resolved) // acciones bloqueadas
+        val pending = CompletableDeferred<AccessFactsResult>()
+        f.reader.read = { pending.await() }
+        val revision = f.driver.last.credentialRevision
+        assertFalse(f.context.resume("foreground")); runCurrent()
+        assertEquals(AccessContextPhase.LOADING, f.context.states.value.phase)
+        assertTrue(f.context.states.value.renewing) // misma sesion: aviso de actualizacion, contenido oculto
+        assertFalse(f.context.currentState().resolution is AccessResolution.Resolved)
+        pending.complete(checked(f.source.states.value, 7)); runCurrent()
+        assertTrue(f.context.currentState().resolution is AccessResolution.Resolved)
+        assertEquals(revision, f.driver.last.credentialRevision)
+    }
+    @Test fun `lease vencida en primer plano tras pausa marca la carga como renovacion de la misma sesion`() = runTest {
+        val f = Fixture(this); runCurrent(); f.driver.login(); runCurrent()
+        f.context.pause(); advanceTimeBy(5_000); runCurrent()
+        f.reader.read = { CompletableDeferred<AccessFactsResult>().await() }
+        f.context.resume("foreground"); runCurrent()
+        assertTrue(f.context.states.value.renewing)
+    }
+    @Test fun `revocacion durante el segundo plano se aplica al volver`() = runTest {
+        val f = Fixture(this); runCurrent(); f.driver.login(); runCurrent()
+        f.context.pause(); advanceTimeBy(200); runCurrent()
+        f.reader.read = { AccessFactsResult(AccessFacts.Unverifiable, problem = AccessCheckProblem.RECONCILIATION_REQUIRED) }
+        f.context.resume("foreground"); runCurrent()
+        assertEquals(AccessCheckProblem.RECONCILIATION_REQUIRED, f.context.states.value.problem)
+        assertFalse(f.context.currentState().resolution is AccessResolution.Resolved)
+    }
+    @Test fun `fallo de red al volver no extiende la lease`() = runTest {
+        val f = Fixture(this); runCurrent(); f.driver.login(); runCurrent()
+        f.context.pause(); advanceTimeBy(500); runCurrent()
+        f.reader.read = { AccessFactsResult(AccessFacts.Failed, problem = AccessCheckProblem.UNAVAILABLE) }
+        f.context.resume("network"); advanceTimeBy(501); runCurrent()
+        assertFalse(f.context.currentState().resolution is AccessResolution.Resolved)
+    }
+    @Test fun `renovacion horaria del token de la misma sesion se presenta como actualizacion`() = runTest {
+        val f = Fixture(this); runCurrent(); f.driver.login(); runCurrent()
+        f.reader.read = { CompletableDeferred<AccessFactsResult>().await() }
+        f.driver.last = f.driver.last.copy(credentialRevision = f.driver.last.credentialRevision + 1)
+        f.driver.events.emit(f.driver.last); runCurrent()
+        assertEquals(AccessContextPhase.LOADING, f.context.states.value.phase)
+        assertTrue(f.context.states.value.renewing)
+        assertFalse(f.context.currentState().resolution is AccessResolution.Resolved)
+    }
+    @Test fun `cambio de cuenta nunca se presenta como actualizacion`() = runTest {
+        val f = Fixture(this); runCurrent(); f.driver.login(); runCurrent()
+        f.reader.read = { CompletableDeferred<AccessFactsResult>().await() }
+        f.driver.login("b", "login-b"); runCurrent()
+        assertFalse(f.context.states.value.renewing)
+    }
+    @Test fun `regresos consecutivos dejan una sola consulta vigente`() = runTest {
+        val f = Fixture(this); runCurrent(); f.driver.login(); runCurrent()
+        val old = CompletableDeferred<AccessFactsResult>()
+        f.reader.read = { withContext(NonCancellable) { old.await() } }
+        f.context.pause(); f.context.resume("foreground"); runCurrent()
+        f.reader.read = { checked(it, 9) }
+        f.context.pause(); f.context.resume("foreground"); runCurrent()
+        old.complete(AccessFactsResult(AccessFacts.Unverifiable, problem = AccessCheckProblem.RECONCILIATION_REQUIRED)); runCurrent()
+        assertEquals(9L, f.context.states.value.serverRevision)
+        assertTrue(f.context.currentState().resolution is AccessResolution.Resolved)
+    }
 }

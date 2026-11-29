@@ -1,5 +1,6 @@
 package com.chaskifood.app.feature.business.data
 
+import com.chaskifood.app.core.firebase.FirebaseErrorMessages
 import com.chaskifood.app.feature.business.data.remote.CommercialMutation
 import com.chaskifood.app.core.common.ApiResult
 import com.chaskifood.app.core.firebase.FirebaseAccessControl
@@ -16,6 +17,7 @@ import com.chaskifood.app.feature.business.domain.StoreRepository
 import com.chaskifood.app.feature.business.domain.StoreStatus
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.storage.FirebaseStorage
@@ -52,7 +54,7 @@ class FirebaseStoreRepository @Inject constructor(
         val listener = storesRef.whereEqualTo("businessId", businessId)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    trySend(ApiResult.Failure(error.localizedMessage ?: "Error al consultar locales.", error))
+                    trySend(ApiResult.Failure(FirebaseErrorMessages.userMessage(error, "Error al consultar locales."), error))
                     return@addSnapshotListener
                 }
 
@@ -104,7 +106,7 @@ class FirebaseStoreRepository @Inject constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            ApiResult.Failure(e.localizedMessage ?: "Error al registrar el local.", e)
+            ApiResult.Failure(FirebaseErrorMessages.userMessage(e, "Error al registrar el local."), e)
         }
     }
 
@@ -137,7 +139,7 @@ class FirebaseStoreRepository @Inject constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            ApiResult.Failure(e.localizedMessage ?: "Error al actualizar la información del local.", e)
+            ApiResult.Failure(FirebaseErrorMessages.userMessage(e, "Error al actualizar la información del local."), e)
         }
     }
 
@@ -151,7 +153,7 @@ class FirebaseStoreRepository @Inject constructor(
         val listener = managersRef.whereEqualTo("businessId", businessId)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    trySend(ApiResult.Failure(error.localizedMessage ?: "Error al consultar responsables.", error))
+                    trySend(ApiResult.Failure(FirebaseErrorMessages.userMessage(error, "Error al consultar responsables."), error))
                     return@addSnapshotListener
                 }
 
@@ -202,7 +204,7 @@ class FirebaseStoreRepository @Inject constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            ApiResult.Failure(e.localizedMessage ?: "Error al asignar el responsable.", e)
+            ApiResult.Failure(FirebaseErrorMessages.userMessage(e, "Error al asignar el responsable."), e)
         }
     }
 
@@ -278,18 +280,25 @@ class FirebaseStoreRepository @Inject constructor(
             if (error != null) { trySend(ApiResult.Failure("No se pudieron consultar tus asignaciones.", error)); return@addSnapshotListener }
             storeListeners.forEach { it.remove() }; storeListeners.clear()
             val currentGeneration = ++generation
-            val ids = snapshot?.documents.orEmpty().flatMap { doc ->
-                (doc.get("assignedStoreIds") as? List<*>)?.filterIsInstance<String>().orEmpty()
-            }.distinct()
-            if (ids.isEmpty()) { trySend(ApiResult.Success(emptyList())); return@addSnapshotListener }
-            val chunks = ids.chunked(10)
+            // Las reglas autorizan el list por negocio: cada consulta se restringe por businessId
+            // además de por id para que Firestore pueda evaluar managerOf(id, businessId).
+            val chunks = managerStoreQueryChunks(snapshot?.documents.orEmpty().map { doc ->
+                doc.getString("businessId").orEmpty() to
+                    (doc.get("assignedStoreIds") as? List<*>)?.filterIsInstance<String>().orEmpty()
+            })
+            if (chunks.isEmpty()) { trySend(ApiResult.Success(emptyList())); return@addSnapshotListener }
             val results = mutableMapOf<Int, List<BusinessStore>>()
-            chunks.forEachIndexed { index, chunk ->
-                storeListeners += storesRef.whereIn(FieldPath.documentId(), chunk).addSnapshotListener { stores, failure ->
+            chunks.forEachIndexed { index, (businessId, chunk) ->
+                storeListeners += storesRef.whereEqualTo("businessId", businessId)
+                    .whereIn(FieldPath.documentId(), chunk).addSnapshotListener { stores, failure ->
                     if (currentGeneration != generation) return@addSnapshotListener
-                    if (failure != null) trySend(ApiResult.Failure("No se pudieron cargar tus locales.", failure))
-                    else {
-                        results[index] = stores?.documents?.mapNotNull { it.toBusinessStore() }.orEmpty()
+                    // N2: con el negocio suspendido las reglas niegan el catálogo operativo al responsable;
+                    // esos locales se omiten en vez de invalidar los de otros negocios asignados.
+                    if (failure != null && failure.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        trySend(ApiResult.Failure("No se pudieron cargar tus locales.", failure))
+                    } else {
+                        results[index] = if (failure != null) emptyList()
+                        else stores?.documents?.mapNotNull { it.toBusinessStore() }.orEmpty()
                         if (results.size == chunks.size) trySend(ApiResult.Success(results.toSortedMap().values.flatten()))
                     }
                 }
@@ -314,7 +323,7 @@ class FirebaseStoreRepository @Inject constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            ApiResult.Failure(e.localizedMessage ?: "Error al actualizar el estado operativo del local.", e)
+            ApiResult.Failure(FirebaseErrorMessages.userMessage(e, "Error al actualizar el estado operativo del local."), e)
         }
     }
 
@@ -338,7 +347,7 @@ class FirebaseStoreRepository @Inject constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            ApiResult.Failure(e.localizedMessage ?: "Error al actualizar los horarios del local.", e)
+            ApiResult.Failure(FirebaseErrorMessages.userMessage(e, "Error al actualizar los horarios del local."), e)
         }
     }
 
@@ -436,3 +445,17 @@ class FirebaseStoreRepository @Inject constructor(
         catch (error: Exception) { ApiResult.Failure(error.message ?: "No se pudo actualizar el local.", error) }
     }
 }
+
+/**
+ * Agrupa los locales asignados por negocio y los divide en bloques de 10 ids, de modo que cada
+ * consulta de `stores` quede restringida por `businessId` (requisito de las reglas de lectura).
+ */
+internal fun managerStoreQueryChunks(
+    assignments: List<Pair<String, List<String>>>,
+): List<Pair<String, List<String>>> = assignments
+    .filter { (businessId, _) -> businessId.isNotBlank() }
+    .groupBy({ it.first }, { it.second })
+    .toSortedMap()
+    .flatMap { (businessId, storeLists) ->
+        storeLists.flatten().filter { it.isNotBlank() }.distinct().chunked(10).map { businessId to it }
+    }

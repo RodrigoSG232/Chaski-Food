@@ -95,7 +95,7 @@ export async function seedBase(db: Firestore, auth: Auth): Promise<void> {
       labScenario: true, createdAt: now, updatedAt: now });
     for (const storeId of LAB.stores) await db.doc(`store_product_configs/${storeId}_${productId}`).set({
       businessId: LAB.businessId, storeId, productId, price: (index + 1) * 10, availability: "AVAILABLE",
-      labScenario: true, updatedBy: LAB.owner.uid, updatedAt: now });
+      labScenario: true, updatedAt: now });
   }
   await db.doc(`users/${LAB.buyer.uid}`).set({ uid: LAB.buyer.uid, displayName: "Cliente laboratorio", labScenario: true });
   await db.doc(`users/${LAB.buyer.uid}/addresses/lab-address`).set({ label: "Casa Lab", addressText: "Parque de laboratorio, Lima",

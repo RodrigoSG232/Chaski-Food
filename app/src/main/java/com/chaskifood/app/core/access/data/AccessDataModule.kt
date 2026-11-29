@@ -26,7 +26,8 @@ object AccessDataModule {
             driver, json, FoodApiEnvironment.isConfigured(auth.app.options.projectId))
     @Provides @Singleton fun context(identity: SharedAccessIdentitySource, facts: AccessFactsReader,
         @AccessCoroutineScope scope: CoroutineScope, auth: FirebaseAuth): SharedAccessContext = SharedAccessContext(identity, facts, scope, FoodApiEnvironment.isConfigured(auth.app.options.projectId),
-            monotonicMillis = { android.os.SystemClock.elapsedRealtime() })
+            monotonicMillis = { android.os.SystemClock.elapsedRealtime() },
+            trace = { if (BuildConfig.DEBUG) android.util.Log.d("ChaskiAccess", it) })
     @Provides @Singleton fun storeAuthorization(context: SharedAccessContext): com.chaskifood.app.core.access.domain.StoreAuthorization =
         CurrentStoreAuthorization(context)
 }

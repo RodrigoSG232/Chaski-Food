@@ -14,14 +14,19 @@ internal object StoreProductConfigurationDocumentMapper {
         "price",
         "availability",
         "updatedAt",
-        "updatedBy",
     )
     private const val promotionField = "showInPromotions"
+    /**
+     * N1: `updatedBy` (UID del editor) ya no se escribe porque el documento es público para compradores.
+     * Las reglas ya rechazan crearlo o conservarlo; se sigue aceptando en lectura solo mientras queden documentos
+     * legados sin migrar (functions/test/maintenance/migrateStoreProductConfigEditors.cjs).
+     */
+    private const val legacyEditorField = "updatedBy"
     private val seedFields = setOf("seedNamespace", "seedVersion", "environment")
 
     fun fromDocument(id: String, data: Map<String, Any?>): StoreProductConfiguration {
         require(data.keys.containsAll(fields) &&
-            (data.keys - fields).all { it == promotionField || it in seedFields }) {
+            (data.keys - fields).all { it == promotionField || it == legacyEditorField || it in seedFields }) {
             "La configuración del producto tiene campos inválidos."
         }
         val presentSeedFields = data.keys.intersect(seedFields)
@@ -47,18 +52,18 @@ internal object StoreProductConfigurationDocumentMapper {
         require(configuration.id == id && configuration.isValid()) {
             "La configuración del producto no es válida."
         }
-        require(data["updatedAt"] is Timestamp && (data["updatedBy"] as? String).isNullOrBlank().not()) {
+        require(data["updatedAt"] is Timestamp &&
+            (legacyEditorField !in data || (data[legacyEditorField] as? String).isNullOrBlank().not())) {
             "La configuración del producto no tiene auditoría válida."
         }
         return configuration
     }
 
+    /** Campos para crear la configuración; no incluye la identidad del editor (N1). */
     fun toFields(
         configuration: StoreProductConfiguration,
-        updatedBy: String,
     ): Map<String, Any> {
         require(configuration.isValid()) { "Revisa el local, producto y precio." }
-        require(updatedBy.isNotBlank()) { "No se pudo identificar al usuario." }
         return mapOf(
             "businessId" to configuration.businessId,
             "storeId" to configuration.storeId,
@@ -67,7 +72,26 @@ internal object StoreProductConfigurationDocumentMapper {
             "availability" to configuration.availability.name,
             promotionField to configuration.showInPromotions,
             "updatedAt" to FieldValue.serverTimestamp(),
-            "updatedBy" to updatedBy,
+        )
+    }
+
+    /** Campos para actualizar: además retira el `updatedBy` legado del documento público (N1). */
+    fun toUpdateFields(configuration: StoreProductConfiguration): Map<String, Any> =
+        toFields(configuration) + (legacyEditorField to FieldValue.delete())
+
+    /**
+     * Registro privado `store_product_config_editors/{configId}` (N1 opción B): solo el último editor, sin historial.
+     * Debe escribirse en la misma transacción que la configuración (las reglas lo verifican con getAfter).
+     */
+    fun toEditorFields(configuration: StoreProductConfiguration, editorUid: String): Map<String, Any> {
+        require(configuration.isValid()) { "Revisa el local, producto y precio." }
+        require(editorUid.isNotBlank()) { "Inicia sesión para continuar." }
+        return mapOf(
+            "configId" to configuration.id,
+            "storeId" to configuration.storeId,
+            "businessId" to configuration.businessId,
+            "lastEditorUid" to editorUid,
+            "updatedAt" to FieldValue.serverTimestamp(),
         )
     }
 

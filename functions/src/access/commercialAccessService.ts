@@ -11,6 +11,7 @@ type Context = {
   mail: DocumentData | undefined; user: DocumentData | undefined;
   revision: number; sourceHash: string;
 };
+const verifiedAdmin = (actor: CommercialIdentity) => actor.admin === true && actor.emailVerified === true;
 const emailKey = (email: string) => `email_${digest(email)}`;
 const uidKey = (uid: string) => `uid_${uid}`;
 const rowHash = (rows: Assignment[]) => digest([...rows].sort((a, b) => a.id.localeCompare(b.id)));
@@ -99,7 +100,8 @@ export class CommercialAccessService {
   }
 
   async execute(actor: CommercialIdentity, command: CommercialCommand) {
-    if (["PREPARE", "APPROVE"].includes(command.action) && !actor.admin) throw new CommercialAccessError("FORBIDDEN", 403);
+    // CA34-10/HU34-28: la excepcion administrativa exige claim admin y correo verificado (igual que requireFoodAdmin).
+    if (["PREPARE", "APPROVE"].includes(command.action) && !verifiedAdmin(actor)) throw new CommercialAccessError("FORBIDDEN", 403);
     const auditRef = this.db.doc(`audit_logs/access_${digest([actor.uid, command.operationId])}`);
     const requestHash = digest(command);
     // Recuperar exito previo no exige que la cuenta destinataria siga existiendo.
@@ -358,7 +360,7 @@ export class CommercialAccessService {
     if (!validId(businessId)) throw new CommercialAccessError("INVALID_REQUEST", 400);
     let target: Subject;
     if (email === undefined) {
-      if (!actor.admin) throw new CommercialAccessError("FORBIDDEN", 403);
+      if (!verifiedAdmin(actor)) throw new CommercialAccessError("FORBIDDEN", 403);
       const user = await this.auth.getUser(businessId);
       if (!user.email || user.disabled) throw new CommercialAccessError("IDENTITY_UNAVAILABLE", 403);
       target = { uid: user.uid, email: normalizedEmail(user.email), emailVerified: user.emailVerified };

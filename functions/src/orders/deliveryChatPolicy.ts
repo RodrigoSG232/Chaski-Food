@@ -28,19 +28,32 @@ export function chatShouldBeOpen(order: Record<string, any>): boolean {
   return !!assignment && (order.status === "READY_FOR_PICKUP" || order.status === "IN_DELIVERY");
 }
 
-export type ChatMessageRequest = Readonly<{ clientMessageId: string; text: string }>;
+/**
+ * expectedChatId (optional) binds a send/retry to the conversation the client was showing: the endpoint is per order,
+ * so without it a retry created for a released assignment could land in the conversation of the new courier.
+ */
+export type ChatMessageRequest = Readonly<{ clientMessageId: string; text: string; expectedChatId?: string }>;
+const CHAT_ID = /^[A-Za-z0-9_-]{1,1500}$/;
 export function parseChatMessage(value: unknown): ChatMessageRequest {
   const invalid = () => new OrderHttpError("INVALID_REQUEST", 400);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
   const body = value as Record<string, unknown>;
-  if (Object.keys(body).sort().join(",") !== "clientMessageId,text") throw invalid();
+  const keys = Object.keys(body).sort().join(",");
+  if (keys !== "clientMessageId,text" && keys !== "clientMessageId,expectedChatId,text") throw invalid();
+  if (body.expectedChatId !== undefined && (typeof body.expectedChatId !== "string" || !CHAT_ID.test(body.expectedChatId))) throw invalid();
   if (typeof body.clientMessageId !== "string" || !UUID_V4.test(body.clientMessageId) || typeof body.text !== "string") throw invalid();
   const text = body.text.trim();
   if (text.length < 1 || text.length > MAX_MESSAGE_LENGTH || CONTROL_CHARS.test(text)) throw invalid();
-  return { clientMessageId: body.clientMessageId, text };
+  return body.expectedChatId === undefined ? { clientMessageId: body.clientMessageId, text }
+    : { clientMessageId: body.clientMessageId, text, expectedChatId: body.expectedChatId as string };
 }
 
 /** Buyer view of the conversation: no rider id, phone or buyer identity. */
+/** 409 CHAT_CHANGED when the send was created for another conversation (previous assignment). */
+export function assertExpectedChat(request: ChatMessageRequest, chatId: string): void {
+  if (request.expectedChatId !== undefined && request.expectedChatId !== chatId) throw new OrderHttpError("CHAT_CHANGED", 409);
+}
+
 export function projectChat(chatId: string | null, data: Record<string, any> | undefined, enabled: boolean, riderName: string | null) {
   if (!enabled) return { contractVersion: 1, status: "UNAVAILABLE", chatId: null, riderName: null };
   if (!chatId || !data) return { contractVersion: 1, status: "NOT_STARTED", chatId: null, riderName: null };

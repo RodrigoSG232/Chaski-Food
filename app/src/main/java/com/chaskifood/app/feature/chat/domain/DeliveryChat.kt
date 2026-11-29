@@ -30,11 +30,18 @@ sealed interface ChatResult<out T> {
     data object Unavailable : ChatResult<Nothing>
 }
 
+/**
+ * The server-side listener was refused (PERMISSION_DENIED): the buyer lost authorization to this conversation
+ * (released/replaced assignment, other account, revoked access). It is NOT a network failure.
+ */
+class ChatAccessLost : Exception("CHAT_ACCESS_LOST")
+
 const val MAX_CHAT_MESSAGE = 500
 
 interface DeliveryChatRepository {
     suspend fun availability(orderId: String): ChatResult<ChatAvailability>
-    suspend fun send(orderId: String, clientMessageId: String, text: String): ChatResult<ChatMessage>
+    /** [chatId] binds the send (and its retries) to the conversation it was written in: 409 CHAT_CHANGED otherwise. */
+    suspend fun send(orderId: String, chatId: String, clientMessageId: String, text: String): ChatResult<ChatMessage>
     /** Server-confirmed snapshots only (D3): cached data of a previous session is never shown. */
     fun observe(chatId: String, limit: Int): Flow<ChatSnapshot>
 }

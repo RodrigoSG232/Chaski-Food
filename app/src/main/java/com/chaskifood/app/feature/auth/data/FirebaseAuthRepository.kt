@@ -3,6 +3,7 @@ package com.chaskifood.app.feature.auth.data
 import android.app.Activity
 import com.chaskifood.app.core.common.ApiResult
 import com.chaskifood.app.core.datastore.SessionDataStore
+import com.chaskifood.app.core.firebase.FirebaseErrorMessages
 import com.chaskifood.app.feature.auth.domain.AuthRepository
 import com.chaskifood.app.feature.auth.domain.AuthUser
 import com.chaskifood.app.feature.auth.domain.EmailVerificationStatus
@@ -108,7 +109,14 @@ class FirebaseAuthRepository @Inject constructor(
                 ApiResult.Failure("No se pudo registrar el usuario.")
             }
         } catch (e: FirebaseAuthUserCollisionException) {
-            ApiResult.Failure("Este correo electrónico ya está registrado. Por favor inicia sesión.")
+            // HU01: email-already-in-use. La colisión siempre es «correo ya registrado» al crear con correo.
+            ApiResult.Failure(SignUpErrorMessages.EMAIL_ALREADY_REGISTERED, e)
+        } catch (e: com.google.firebase.auth.FirebaseAuthException) {
+            ApiResult.Failure(
+                if (accountCreated) "La cuenta se creó, pero no se pudo completar el perfil. Inicia sesión y edita tu nombre si hace falta."
+                else SignUpErrorMessages.forCode(e.errorCode),
+                e,
+            )
         } catch (e: FirebaseFirestoreException) {
             ApiResult.Failure("La cuenta se creó, pero no se pudo guardar el perfil. Inicia sesión para reintentarlo.", e)
         } catch (cancelled: CancellationException) {
@@ -116,7 +124,7 @@ class FirebaseAuthRepository @Inject constructor(
         } catch (e: Exception) {
             ApiResult.Failure(
                 if (accountCreated) "La cuenta se creó, pero no se pudo completar el perfil. Inicia sesión y edita tu nombre si hace falta."
-                else e.localizedMessage ?: "Error al registrarse.",
+                else SignUpErrorMessages.GENERIC,
                 e,
             )
         }
@@ -144,7 +152,7 @@ class FirebaseAuthRepository @Inject constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            ApiResult.Failure(e.localizedMessage ?: "Error al iniciar sesión con Google.", e)
+            ApiResult.Failure(FirebaseErrorMessages.userMessage(e, "Error al iniciar sesión con Google."), e)
         }
     }
 
@@ -283,7 +291,7 @@ class FirebaseAuthRepository @Inject constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            ApiResult.Failure(e.localizedMessage ?: "Error al enviar el correo de recuperación.", e)
+            ApiResult.Failure(FirebaseErrorMessages.userMessage(e, "Error al enviar el correo de recuperación."), e)
         }
     }
 
@@ -340,7 +348,7 @@ class FirebaseAuthRepository @Inject constructor(
         } catch (e: FirebaseFirestoreException) {
             ApiResult.Failure("El nombre cambió en tu cuenta, pero no se guardó en el perfil. Inténtalo de nuevo.", e)
         } catch (e: Exception) {
-            ApiResult.Failure(e.localizedMessage ?: "Error al actualizar el perfil.", e)
+            ApiResult.Failure(FirebaseErrorMessages.userMessage(e, "Error al actualizar el perfil."), e)
         }
     }
 

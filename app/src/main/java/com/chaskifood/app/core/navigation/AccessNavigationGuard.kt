@@ -25,21 +25,15 @@ internal class AccessDestinationOwner(private val entry: NavBackStackEntry) : Vi
 }
 
 
-/** Conserva el ámbito mientras el destino esté en back stack; no lo pierde por un refresco temporal. */
+/** Conserva el ámbito mientras el destino esté en back stack; no lo pierde por un refresco temporal ni por pasar
+ * a segundo plano (A2). Se limpia al cambiar la identidad o las capacidades autorizadas (revocación incluida) y al
+ * salir definitivamente del destino. Conservar el estado no prolonga cotizaciones: el backend las revalida. */
 internal class AccessDestinationCache : ViewModel() {
     private var stamp: Any? = null
     private var owner: AccessDestinationOwner? = null
-    private var lifecycle: Lifecycle? = null
-    private val observer = LifecycleEventObserver { _, event ->
-        if (event == Lifecycle.Event.ON_STOP) owner?.viewModelStore?.clear()
-    }
     var version = 0
         private set
     fun prepare(entry: NavBackStackEntry, next: Any): AccessDestinationOwner {
-        if (lifecycle == null) {
-            lifecycle = entry.lifecycle
-            entry.lifecycle.addObserver(observer)
-        }
         if (stamp != next) {
             owner?.viewModelStore?.clear()
             owner = AccessDestinationOwner(entry)
@@ -49,7 +43,6 @@ internal class AccessDestinationCache : ViewModel() {
         return checkNotNull(owner)
     }
     override fun onCleared() {
-        lifecycle?.removeObserver(observer)
         owner?.viewModelStore?.clear()
     }
 }

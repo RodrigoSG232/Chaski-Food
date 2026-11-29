@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 import com.chaskifood.app.core.access.data.*
 import com.chaskifood.app.ui.theme.ChaskiTheme
 
-enum class AuthorizationPanel { VERIFYING, TEMPORARY_ERROR, OFFLINE, CONFLICT, RECONCILIATION, EMAIL_VERIFICATION, REVOKED, ACCOUNT_CHANGED, UNAVAILABLE }
+enum class AuthorizationPanel { VERIFYING, RENEWING, TEMPORARY_ERROR, OFFLINE, CONFLICT, RECONCILIATION, EMAIL_VERIFICATION, REVOKED, ACCOUNT_CHANGED, UNAVAILABLE }
 
 @Composable
 internal fun AuthorizationPanelContent(panel: AuthorizationPanel, onRetry: () -> Unit = {}, onSignOut: (() -> Unit)? = null,
@@ -22,6 +22,7 @@ internal fun AuthorizationPanelContent(panel: AuthorizationPanel, onRetry: () ->
     onResendVerification: () -> Unit = {}, onConfirmVerified: () -> Unit = {}, nowMillis: Long = 0L) {
     val title = when (panel) {
         AuthorizationPanel.VERIFYING -> "Verificando permisos"
+        AuthorizationPanel.RENEWING -> "Actualizando permisos"
         AuthorizationPanel.TEMPORARY_ERROR -> "No pudimos comprobar tus permisos"
         AuthorizationPanel.OFFLINE -> "Sin conexión"
         AuthorizationPanel.CONFLICT -> "Conflicto de autorizaciones"
@@ -33,6 +34,7 @@ internal fun AuthorizationPanelContent(panel: AuthorizationPanel, onRetry: () ->
     }
     val message = when (panel) {
         AuthorizationPanel.VERIFYING -> "Estamos comprobando el acceso de esta cuenta."
+        AuthorizationPanel.RENEWING -> "Tu sesión sigue abierta y esta pantalla se conserva. Volverá en cuanto confirmemos tus permisos."
         AuthorizationPanel.TEMPORARY_ERROR -> "Ocurrió un error temporal. No se concede acceso sin comprobar los permisos."
         AuthorizationPanel.OFFLINE -> "No hay una conexión disponible. Reconecta y vuelve a comprobar."
         AuthorizationPanel.CONFLICT -> "Se requiere revisión autorizada. Volver a consultar no garantiza resolver el conflicto."
@@ -44,7 +46,7 @@ internal fun AuthorizationPanelContent(panel: AuthorizationPanel, onRetry: () ->
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (panel == AuthorizationPanel.VERIFYING) CircularProgressIndicator()
+        if (panel == AuthorizationPanel.VERIFYING || panel == AuthorizationPanel.RENEWING) CircularProgressIndicator()
         else Icon(if (panel == AuthorizationPanel.OFFLINE) Icons.Default.WifiOff else Icons.Default.Lock, null, modifier = Modifier.size(40.dp))
         Text(title, style = MaterialTheme.typography.titleLarge)
         Text(message, style = MaterialTheme.typography.bodyMedium)
@@ -57,7 +59,7 @@ internal fun AuthorizationPanelContent(panel: AuthorizationPanel, onRetry: () ->
             OutlinedButton(onClick = onResendVerification, enabled = !verification.busy && wait == 0L) {
                 Text(if (wait > 0) "Reenviar en 0:${wait.toString().padStart(2, '0')}" else "Reenviar correo")
             }
-        } else if (panel !in setOf(AuthorizationPanel.VERIFYING, AuthorizationPanel.ACCOUNT_CHANGED)) {
+        } else if (panel !in setOf(AuthorizationPanel.VERIFYING, AuthorizationPanel.RENEWING, AuthorizationPanel.ACCOUNT_CHANGED)) {
             OutlinedButton(onClick = onRetry) { Text("Volver a comprobar") }
         }
         if (onSignOut != null && panel.offersSignOut()) TextButton(onClick = onSignOut) { Text("Cerrar sesión") }
@@ -65,9 +67,11 @@ internal fun AuthorizationPanelContent(panel: AuthorizationPanel, onRetry: () ->
 }
 
 /** Ningún panel restrictivo deja la cuenta atrapada: siempre puede cerrarse la sesión para cambiar de cuenta. */
-internal fun AuthorizationPanel.offersSignOut() = this != AuthorizationPanel.VERIFYING && this != AuthorizationPanel.ACCOUNT_CHANGED
+internal fun AuthorizationPanel.offersSignOut() = this != AuthorizationPanel.VERIFYING && this != AuthorizationPanel.RENEWING &&
+    this != AuthorizationPanel.ACCOUNT_CHANGED
 
 internal fun authorizationPanel(state: AccessContextState): AuthorizationPanel = when {
+    state.phase == AccessContextPhase.LOADING && state.renewing -> AuthorizationPanel.RENEWING
     state.phase == AccessContextPhase.LOADING -> AuthorizationPanel.VERIFYING
     state.phase == AccessContextPhase.CONFLICT -> AuthorizationPanel.CONFLICT
     state.problem == AccessCheckProblem.RECONCILIATION_REQUIRED -> AuthorizationPanel.RECONCILIATION

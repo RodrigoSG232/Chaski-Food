@@ -128,7 +128,10 @@ class FirebaseCatalogRepository @Inject constructor(
                         description = data["description"] as? String ?: "",
                         price = (data["price"] as? Number)?.toDouble() ?: 0.0,
                         imageUrl = data["imageUrl"] as? String,
-                        prepTimeMinutes = (data["prepTimeMinutes"] as? Number)?.toInt() ?: 15,
+                        // Ausente: se conserva el valor por defecto legado (15) solo en la gestión del dueño, para que pueda
+                        // corregirlo al editar; la oferta pública sí lo exige. No entero o fuera de 1..1440: se descarta (HU10).
+                        prepTimeMinutes = if ("prepTimeMinutes" !in data) 15
+                            else wholePrepTimeMinutes(data["prepTimeMinutes"]) ?: return@mapNotNull null,
                         isActive = data["isActive"] as? Boolean ?: true,
                         createdAt = (data["createdAt"] as? Number)?.toLong() ?: System.currentTimeMillis(),
                     )
@@ -143,7 +146,7 @@ class FirebaseCatalogRepository @Inject constructor(
     override suspend fun saveProduct(product: Product): ApiResult<Product> {
         return try {
             access.requireBusinessOwner(product.businessId)
-            require(product.name.isNotBlank() && product.price.isFinite() && product.price > 0 && product.prepTimeMinutes in 1..1440) {
+            require(product.name.isNotBlank() && product.price.isFinite() && product.price > 0 && product.prepTimeMinutes in PREP_TIME_MINUTES_RANGE) {
                 "Revisa el nombre, precio y tiempo de preparación."
             }
             val category = categoriesRef.document(product.categoryId).get().await()
@@ -203,4 +206,19 @@ class FirebaseCatalogRepository @Inject constructor(
             ApiResult.Failure(e.localizedMessage ?: "Error al cambiar el estado del producto.", e)
         }
     }
+}
+
+/** Rango que exigen el formulario, el repositorio y las reglas de Firestore para prepTimeMinutes (HU10). */
+internal val PREP_TIME_MINUTES_RANGE = 1..1440
+
+/**
+ * prepTimeMinutes solo es válido como número entero dentro de [PREP_TIME_MINUTES_RANGE]; 12.5 se descarta en vez de
+ * truncarse a 12, y 0, negativos o más de 1440 también se descartan porque las reglas nunca los habrían aceptado.
+ */
+internal fun wholePrepTimeMinutes(value: Any?): Int? {
+    val number = value as? Number ?: return null
+    val asDouble = number.toDouble()
+    if (!asDouble.isFinite() || asDouble % 1.0 != 0.0) return null
+    if (asDouble < PREP_TIME_MINUTES_RANGE.first || asDouble > PREP_TIME_MINUTES_RANGE.last) return null
+    return asDouble.toInt()
 }

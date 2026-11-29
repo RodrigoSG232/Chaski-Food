@@ -143,8 +143,8 @@ class RegisterViewModel @Inject constructor(
                 _uiState.value = UiState.Error("No hay una cuenta de Google disponible. Agrega una cuenta o usa tu correo.") {
                     _uiState.value = UiState.Success(null)
                 }
-            } catch (e: Exception) {
-                _uiState.value = UiState.Error(e.localizedMessage ?: "Error al conectar con Google.") {
+            } catch (_: Exception) {
+                _uiState.value = UiState.Error("No se pudo conectar con Google. Inténtalo de nuevo.") {
                     _uiState.value = UiState.Success(null)
                 }
             }

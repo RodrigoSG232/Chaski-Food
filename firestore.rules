@@ -214,9 +214,13 @@ service cloud.firestore {
       allow update: if isOwner(uid)
         && resource.data.uid == uid
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['displayName', 'updatedAt'])
+          .hasOnly(['displayName', 'phone', 'updatedAt'])
         && request.resource.data.displayName is string
         && request.resource.data.displayName.size() <= 200
+        // HU03: phone opcional en E.164 peruano móvil; puede quitarse.
+        && (!request.resource.data.keys().hasAny(['phone'])
+          || (request.resource.data.phone is string
+            && request.resource.data.phone.matches('^[+]519[0-9]{8}$')))
         && request.resource.data.updatedAt == request.time;
 
       allow delete: if false;
@@ -294,8 +298,10 @@ service cloud.firestore {
     }
 
     function admin() {
+      // CA34-10: el claim admin solo vale con correo verificado.
       return signedIn()
-        && request.auth.token.get('admin', false) == true;
+        && request.auth.token.get('admin', false) == true
+        && request.auth.token.get('email_verified', false) == true;
     }
 
     function ownsBusiness(id) {
@@ -351,6 +357,47 @@ service cloud.firestore {
         && get(path).data.assignedStoreIds.size() > 0;
     }
 
+    // Lectura del catálogo por actor (CA lectura por estado). Las reglas no filtran: cada consulta Android
+    // debe restringirse por los mismos campos (status, businessId o storeId) que se evalúan aquí.
+    // No se exige isActive de producto/categoría: sus documentos no contienen datos privados y la
+    // compra la revalida foodApi; ocultarlos rompería el listener por negocio del propietario.
+    function businessApproved(businessId) {
+      return get(
+        /databases/$(database)/documents/business_requests/$(businessId)
+      ).data.status == 'APPROVED';
+    }
+
+    // N2: el responsable solo lee el catálogo operativo mientras el negocio esté APPROVED;
+    // propietario y admin conservan la lectura con el negocio suspendido.
+    function readsStoreCatalog(storeId, businessId) {
+      return admin()
+        || ownsBusiness(businessId)
+        || (managerOf(storeId, businessId) && businessApproved(businessId));
+    }
+
+    // Público: local ACTIVE. No se añade businessApproved() porque Discover consulta
+    // stores where status == ACTIVE sin businessId y la regla no podría evaluarse para la consulta;
+    // la suspensión del negocio ya pasa sus locales a INACTIVE en la misma transacción (foodApi).
+    function readsStore(id, data) {
+      return data.status == 'ACTIVE'
+        || readsStoreCatalog(id, data.businessId);
+    }
+
+    // Público: negocio APPROVED (consultas Android filtran por businessId). El responsable con negocio
+    // APPROVED ya cumple la rama pública, por eso no tiene rama propia (N2).
+    function readsBusinessItem(businessId) {
+      return businessApproved(businessId)
+        || admin()
+        || ownsBusiness(businessId);
+    }
+
+    // Se evalúa desde el local (storeId) porque Android consulta store_product_configs por storeId.
+    function readsStoreProductConfig(storeId) {
+      let store = get(/databases/$(database)/documents/stores/$(storeId)).data;
+      return (store.status == 'ACTIVE' && businessApproved(store.businessId))
+        || readsStoreCatalog(storeId, store.businessId);
+    }
+
     function configuresStore(storeId, businessId) {
       let storePath =
         /databases/$(database)/documents/stores/$(storeId);
@@ -376,8 +423,7 @@ service cloud.firestore {
         'productId',
         'price',
         'availability',
-        'updatedAt',
-        'updatedBy'
+        'updatedAt'
       ];
       let productPath =
         /databases/$(database)/documents/products/$(data.productId);
@@ -385,7 +431,7 @@ service cloud.firestore {
       return data.keys().hasAll(fields)
         && data.keys().hasOnly([
           'businessId', 'storeId', 'productId', 'price', 'availability',
-          'updatedAt', 'updatedBy', 'showInPromotions',
+          'updatedAt', 'showInPromotions',
           'seedNamespace', 'seedVersion', 'environment'
         ])
         && ( !data.keys().hasAny(['seedNamespace', 'seedVersion', 'environment'])
@@ -406,10 +452,41 @@ service cloud.firestore {
         && data.price > 0
         && data.availability in ['AVAILABLE', 'OUT_OF_STOCK']
         && data.updatedAt == request.time
-        && data.updatedBy == request.auth.uid
+        // N1: updatedBy (UID del editor) no puede existir en el documento público resultante. Un update de un
+        // documento legado solo puede retirarlo (affectedKeys lo admite únicamente como eliminación).
+        && !data.keys().hasAny(['updatedBy'])
         && configuresStore(data.storeId, data.businessId)
         && exists(productPath)
-        && get(productPath).data.businessId == data.businessId;
+        && get(productPath).data.businessId == data.businessId
+        // N1 opción B: la misma escritura atómica (transacción/lote) debe registrar al editor en el documento
+        // privado. request.time solo coincide si editors/{id} se escribe en ESTA operación: un registro previo
+        // no permite omitirlo y el UID debe ser el de quien escribe.
+        && editorRecordedNow(id);
+    }
+
+    function editorRecordedNow(configId) {
+      let editor = getAfter(
+        /databases/$(database)/documents/store_product_config_editors/$(configId)
+      ).data;
+      return editor.lastEditorUid == request.auth.uid
+        && editor.updatedAt == request.time;
+    }
+
+    // Registro privado del último editor (N1 opción B). Solo se escribe junto con su configuración.
+    function validConfigEditor(id, data) {
+      let config = getAfter(
+        /databases/$(database)/documents/store_product_configs/$(id)
+      ).data;
+      return data.keys().hasAll(['configId', 'storeId', 'businessId', 'lastEditorUid', 'updatedAt'])
+        && data.keys().hasOnly(['configId', 'storeId', 'businessId', 'lastEditorUid', 'updatedAt'])
+        && data.configId == id
+        && config.updatedAt == request.time
+        && data.storeId == config.storeId
+        && data.businessId == config.businessId
+        && id == data.storeId + '_' + config.productId
+        && data.lastEditorUid == request.auth.uid
+        && data.updatedAt == request.time
+        && configuresStore(data.storeId, data.businessId);
     }
 
     function auditedBusiness(id) {
@@ -502,7 +579,8 @@ service cloud.firestore {
             request.resource.data.status
             in ['OBSERVED', 'REJECTED']
           )
-          || request.resource.data.observations.size() > 0
+          || (request.resource.data.observations is string
+            && request.resource.data.observations.trim().size() > 0)
         )
         && request.resource.data.diff(resource.data)
           .affectedKeys()
@@ -519,7 +597,7 @@ service cloud.firestore {
     }
 
     match /stores/{id} {
-      allow read: if signedIn();
+      allow read: if signedIn() && readsStore(id, resource.data);
 
       allow create: if approvedOwner(
         request.resource.data.businessId
@@ -613,40 +691,85 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    match /categories/{id} {
-      allow read: if signedIn();
+    // Esquema que escribe FirebaseCatalogRepository.saveCategory (set completo). Los documentos sembrados con
+    // Admin SDK pueden traer claves extra (seed*, createdAt, updatedAt); el cliente solo puede alternar su isActive
+    // o reemplazarlos con este esquema.
+    function validCategory(data) {
+      return data.keys().hasAll(['businessId', 'name', 'displayOrder', 'isActive'])
+        && data.keys().hasOnly(['businessId', 'name', 'displayOrder', 'isActive'])
+        && data.businessId is string
+        && data.name is string
+        && data.name.trim().size() > 0
+        && data.displayOrder is int
+        && data.isActive is bool;
+    }
 
-      allow create: if approvedOwner(
-        request.resource.data.businessId
-      );
+    // Esquema que escribe FirebaseCatalogRepository.saveProduct (set completo). prepTimeMinutes: entero 1..1440 (HU10).
+    // La categoría debe existir y pertenecer al mismo negocio; categoryName es una copia de presentación y no se ata
+    // al nombre actual porque renombrar una categoría no reescribe sus productos.
+    function validProduct(data) {
+      let categoryPath = /databases/$(database)/documents/categories/$(data.categoryId);
+      return data.keys().hasAll([
+          'businessId', 'categoryId', 'categoryName', 'name', 'description', 'price',
+          'imageUrl', 'prepTimeMinutes', 'isActive', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'businessId', 'categoryId', 'categoryName', 'name', 'description', 'price',
+          'imageUrl', 'prepTimeMinutes', 'isActive', 'createdAt'
+        ])
+        && data.businessId is string
+        && data.categoryId is string
+        && validId(data.categoryId)
+        && data.categoryName is string
+        && data.name is string
+        && data.name.trim().size() > 0
+        && data.description is string
+        && data.price is number
+        && data.price > 0
+        && validStoredImageUrl(data.imageUrl)
+        && data.prepTimeMinutes is int
+        && data.prepTimeMinutes >= 1
+        && data.prepTimeMinutes <= 1440
+        && data.isActive is bool
+        && data.createdAt is int
+        && exists(categoryPath)
+        && get(categoryPath).data.businessId == data.businessId;
+    }
+
+    // Alternar estado (toggleCategoryStatus / toggleProductStatus): solo cambia isActive y debe ser booleano.
+    function togglesActive() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isActive'])
+        && request.resource.data.isActive is bool;
+    }
+
+    match /categories/{id} {
+      allow read: if signedIn() && readsBusinessItem(resource.data.businessId);
+
+      allow create: if approvedOwner(request.resource.data.businessId)
+        && validCategory(request.resource.data);
 
       allow update: if approvedOwner(resource.data.businessId)
-        && request.resource.data.businessId
-          == resource.data.businessId;
+        && request.resource.data.businessId == resource.data.businessId
+        && (togglesActive() || validCategory(request.resource.data));
+
+      allow delete: if false;
     }
 
     match /products/{id} {
-      allow read: if signedIn();
+      allow read: if signedIn() && readsBusinessItem(resource.data.businessId);
 
-      allow create: if approvedOwner(
-        request.resource.data.businessId
-      )
-        && request.resource.data.price > 0
-        && request.resource.data.prepTimeMinutes >= 1
-        && request.resource.data.prepTimeMinutes <= 1440
-        && validStoredImageUrl(request.resource.data.imageUrl);
+      allow create: if approvedOwner(request.resource.data.businessId)
+        && validProduct(request.resource.data);
 
       allow update: if approvedOwner(resource.data.businessId)
-        && request.resource.data.businessId
-          == resource.data.businessId
-        && request.resource.data.price > 0
-        && request.resource.data.prepTimeMinutes >= 1
-        && request.resource.data.prepTimeMinutes <= 1440
-        && validStoredImageUrl(request.resource.data.imageUrl);
+        && request.resource.data.businessId == resource.data.businessId
+        && (togglesActive() || validProduct(request.resource.data));
+
+      allow delete: if false;
     }
 
     match /store_product_configs/{id} {
-      allow read: if signedIn();
+      allow read: if signedIn() && readsStoreProductConfig(resource.data.storeId);
 
       allow create: if validStoreProductConfig(
         id,
@@ -670,6 +793,21 @@ service cloud.firestore {
             'updatedBy'
           ])
         && validStoreProductConfig(id, request.resource.data);
+
+      allow delete: if false;
+    }
+
+    // Privado: solo el propietario del negocio y el admin leen al último editor. Compradores y responsables no
+    // (el responsable no necesita saber quién editó para operar). Sin borrado por clientes.
+    match /store_product_config_editors/{id} {
+      allow read: if signedIn()
+        && (admin() || ownsBusiness(resource.data.businessId));
+
+      allow create: if validConfigEditor(id, request.resource.data);
+
+      allow update: if request.resource.data.storeId == resource.data.storeId
+        && request.resource.data.businessId == resource.data.businessId
+        && validConfigEditor(id, request.resource.data);
 
       allow delete: if false;
     }
@@ -708,12 +846,17 @@ service cloud.firestore {
 
     // HU25 (D-B7): delivery conversation per order + assignment. The buyer only READS its own conversation and messages
     // (live listener); every write goes through foodApi/riderApi, so no client can forge sender, time or order.
+    function chatOpenFor(chat) {
+      return chat.buyerUid == request.auth.uid && chat.status == 'OPEN';
+    }
+
     match /delivery_chats/{chatId} {
       allow read: if signedIn() && resource.data.buyerUid == request.auth.uid;
       allow write: if false;
       match /messages/{messageId} {
-        allow read: if signedIn()
-          && get(/databases/$(database)/documents/delivery_chats/$(chatId)).data.buyerUid == request.auth.uid;
+        // El comprador solo lee mensajes mientras la conversación esté OPEN; el documento del chat (estado y
+        // motivo de cierre) sigue legible para que la app muestre que se cerró.
+        allow read: if signedIn() && chatOpenFor(get(/databases/$(database)/documents/delivery_chats/$(chatId)).data);
         allow write: if false;
       }
     }

@@ -2,6 +2,8 @@
 
 package com.chaskifood.app.feature.search.data
 
+import com.chaskifood.app.feature.catalog.data.wholePrepTimeMinutes
+
 import com.chaskifood.app.feature.catalog.data.StoreProductConfigurationDocumentMapper
 import com.chaskifood.app.feature.catalog.domain.Product
 import com.chaskifood.app.feature.catalog.domain.ProductCategory
@@ -148,7 +150,7 @@ internal fun offerProduct(id: String, data: Map<String, Any>): Product? {
         description = data["description"] as? String ?: "",
         price = (data["price"] as? Number)?.toDouble() ?: return null,
         imageUrl = (data["imageUrl"] as? String)?.takeIf { it.isNotBlank() },
-        prepTimeMinutes = (data["prepTimeMinutes"] as? Number)?.toInt() ?: return null,
+        prepTimeMinutes = wholePrepTimeMinutes(data["prepTimeMinutes"]) ?: return null,
         isActive = data["isActive"] as? Boolean ?: return null,
         createdAt = (data["createdAt"] as? Number)?.toLong() ?: 0L,
     )

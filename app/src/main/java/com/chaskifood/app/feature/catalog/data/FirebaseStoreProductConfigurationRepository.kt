@@ -24,6 +24,8 @@ class FirebaseStoreProductConfigurationRepository @Inject constructor(
 ) : StoreProductConfigurationRepository {
 
     private val configurationsRef by lazy { firestore.collection("store_product_configs") }
+    /** N1 opción B: último editor, privado (solo propietario y admin lo leen). Se escribe, nunca se lee aquí. */
+    private val editorsRef by lazy { firestore.collection("store_product_config_editors") }
     private val storesRef by lazy { firestore.collection("stores") }
     private val productsRef by lazy { firestore.collection("products") }
 
@@ -104,8 +106,9 @@ class FirebaseStoreProductConfigurationRepository @Inject constructor(
     ): ApiResult<StoreProductConfiguration> = try {
         require(configuration.isValid()) { "Revisa el local, producto y precio." }
         requireAuthorizedStore(configuration.storeId)
-        val userId = access.requireUser().uid
+        val editorUid = access.requireUser().uid
         val reference = configurationsRef.document(configuration.id)
+        val editorReference = editorsRef.document(configuration.id)
 
         firestore.runTransaction { transaction ->
             val store = transaction.get(storesRef.document(configuration.storeId))
@@ -116,7 +119,6 @@ class FirebaseStoreProductConfigurationRepository @Inject constructor(
                 storeBusinessId = store.getString("businessId"),
                 productBusinessId = product.getString("businessId"),
             )
-            val fields = StoreProductConfigurationDocumentMapper.toFields(configuration, userId)
             if (existing.exists()) {
                 val saved = StoreProductConfigurationDocumentMapper.fromDocument(
                     existing.id,
@@ -125,10 +127,12 @@ class FirebaseStoreProductConfigurationRepository @Inject constructor(
                 )
                 check(saved.businessId == configuration.businessId && saved.storeId == configuration.storeId &&
                     saved.productId == configuration.productId) { "La configuración no corresponde al local y producto." }
-                transaction.update(reference, fields)
+                transaction.update(reference, StoreProductConfigurationDocumentMapper.toUpdateFields(configuration))
             } else {
-                transaction.set(reference, fields)
+                transaction.set(reference, StoreProductConfigurationDocumentMapper.toFields(configuration))
             }
+            // Mismo commit atómico: las reglas exigen que ambos documentos compartan request.time.
+            transaction.set(editorReference, StoreProductConfigurationDocumentMapper.toEditorFields(configuration, editorUid))
         }.await()
         ApiResult.Success(configuration)
     } catch (cancelled: CancellationException) {

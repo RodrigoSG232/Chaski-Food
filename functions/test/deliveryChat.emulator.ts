@@ -30,7 +30,7 @@ async function seed(key: string, buyerUid: string, version = 1) {
   const order = { schemaVersion: 1, orderId, buyerUid, storeId: "store", businessId: "business", status: "READY_FOR_PICKUP",
     riderIntegration: { assignment, rider: { id: "rider-1", displayName: "Repartidor ficticio" } } };
   await ref.set(order);
-  await db.runTransaction(async tx => applyDeliveryChatLifecycle(tx, db, true, order, "ASSIGNMENT_ACCEPTED", assignment, "rider-1", Timestamp.now()));
+  await db.runTransaction(async tx => applyDeliveryChatLifecycle(tx, db, true, order, "ASSIGNMENT_ACCEPTED", assignment, "rider-1", Timestamp.now(), false));
   return { orderId, ref, order, assignment };
 }
 async function readAs(token: string, path: string) {
@@ -67,12 +67,12 @@ test("only the buyer of the order sends; retries are idempotent and messages get
 
 test("release closes the conversation; the new assignment gets a NEW one and the old courier keeps no access", async () => {
   const buyer = await actor(), { orderId, ref, order, assignment } = await seed("release", buyer.uid);
-  await db.runTransaction(async tx => applyDeliveryChatLifecycle(tx, db, true, order, "ASSIGNMENT_RELEASED", assignment, null, Timestamp.now()));
+  await db.runTransaction(async tx => applyDeliveryChatLifecycle(tx, db, true, order, "ASSIGNMENT_RELEASED", assignment, null, Timestamp.now(), true));
   await ref.update({ "riderIntegration.assignment": null });
   assert.equal((await enabled(buyer.token, `/me/orders/${orderId}/chat/messages`, message(), "POST")).body.error, "CHAT_CLOSED");
   const next = { id: "asg-release-2", version: 2 };
   await ref.update({ "riderIntegration.assignment": next, "riderIntegration.rider": { id: "rider-2", displayName: "Otro" } });
-  await db.runTransaction(async tx => applyDeliveryChatLifecycle(tx, db, true, order, "ASSIGNMENT_ACCEPTED", next, "rider-2", Timestamp.now()));
+  await db.runTransaction(async tx => applyDeliveryChatLifecycle(tx, db, true, order, "ASSIGNMENT_ACCEPTED", next, "rider-2", Timestamp.now(), false));
   assert.equal((await enabled(buyer.token, `/me/orders/${orderId}/chat/messages`, message(), "POST")).body.message.sequence, 1);
   assert.equal((await db.doc(`delivery_chats/${chatIdFor(orderId, assignment)}`).get()).get("status"), "CLOSED");
   assert.equal((await db.doc(`delivery_chats/${chatIdFor(orderId, next)}`).get()).get("riderId"), "rider-2");
@@ -81,7 +81,7 @@ test("release closes the conversation; the new assignment gets a NEW one and the
 test("a finished delivery closes the chat and later messages are rejected", async () => {
   const buyer = await actor(), { orderId, ref, order, assignment } = await seed("done", buyer.uid);
   await ref.update({ status: "COMPLETED" });
-  await db.runTransaction(async tx => applyDeliveryChatLifecycle(tx, db, true, order, "COMPLETED_SUCCESSFULLY", assignment, null, Timestamp.now()));
+  await db.runTransaction(async tx => applyDeliveryChatLifecycle(tx, db, true, order, "COMPLETED_SUCCESSFULLY", assignment, null, Timestamp.now(), true));
   assert.equal((await enabled(buyer.token, `/me/orders/${orderId}/chat/messages`, message(), "POST")).body.error, "CHAT_CLOSED");
   assert.equal((await enabled(buyer.token, `/me/orders/${orderId}/chat`, undefined, "GET")).body.status, "CLOSED");
 });

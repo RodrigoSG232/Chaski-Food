@@ -7,6 +7,7 @@ import com.chaskifood.app.feature.checkout.data.BuyerSessionChanged
 import com.chaskifood.app.feature.checkout.data.BuyerTokenSource
 import com.chaskifood.app.feature.chat.domain.*
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import dagger.Binds
@@ -29,7 +30,7 @@ import javax.inject.Inject
 
 @Serializable internal data class ChatStatusResponse(val contractVersion: Int, val status: String, val chatId: String?,
     val riderName: String? = null, val closedReason: String? = null)
-@Serializable internal data class ChatSendRequest(val clientMessageId: String, val text: String)
+@Serializable internal data class ChatSendRequest(val clientMessageId: String, val text: String, val expectedChatId: String)
 @Serializable internal data class ChatMessageDto(val messageId: String, val sequence: Long, val senderRole: String, val text: String,
     val createdAtEpochMillis: Long?)
 @Serializable internal data class ChatSendResponse(val contractVersion: Int, val replayed: Boolean, val message: ChatMessageDto)
@@ -79,8 +80,8 @@ internal class FirebaseDeliveryChatRepository @Inject constructor(
         })
     }
 
-    override suspend fun send(orderId: String, clientMessageId: String, text: String) =
-        call(orderId, { api.send(it, orderId, ChatSendRequest(clientMessageId, text.trim())) }) { r ->
+    override suspend fun send(orderId: String, chatId: String, clientMessageId: String, text: String) =
+        call(orderId, { api.send(it, orderId, ChatSendRequest(clientMessageId, text.trim(), chatId)) }) { r ->
             ChatResult.Ok((r.body() as ChatSendResponse).message.toDomain())
         }
 
@@ -88,7 +89,7 @@ internal class FirebaseDeliveryChatRepository @Inject constructor(
         val chatRef = firestore.collection("delivery_chats").document(chatId)
         val chatFlow = callbackFlow {
             val registration = chatRef.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-                if (error != null) { close(error); return@addSnapshotListener }
+                if (error != null) { close(error.asChatError()); return@addSnapshotListener }
                 // D3: only server-confirmed state; a cache-only snapshot is skipped.
                 if (snapshot == null || snapshot.metadata.isFromCache) return@addSnapshotListener
                 trySend((snapshot.getString("status") ?: "CLOSED") to snapshot.getString("closedReason"))
@@ -99,7 +100,7 @@ internal class FirebaseDeliveryChatRepository @Inject constructor(
             // Last [limit]+1 messages by server sequence (deterministic order even with equal timestamps).
             val registration = chatRef.collection("messages").orderBy("sequence", Query.Direction.DESCENDING).limit(limit + 1L)
                 .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-                    if (error != null) { close(error); return@addSnapshotListener }
+                    if (error != null) { close(error.asChatError()); return@addSnapshotListener }
                     if (snapshot == null || snapshot.metadata.isFromCache) return@addSnapshotListener
                     val docs = snapshot.documents
                     trySend(docs.take(limit).mapNotNull { d ->
@@ -119,6 +120,10 @@ internal class FirebaseDeliveryChatRepository @Inject constructor(
         }
     }
 }
+
+/** Rules refusal = authorization lost (distinct from a network error, which the screen treats as retryable). */
+private fun FirebaseFirestoreException.asChatError(): Exception =
+    if (code == FirebaseFirestoreException.Code.PERMISSION_DENIED) ChatAccessLost() else this
 
 private fun ChatMessageDto.toDomain() = ChatMessage(messageId, sequence, senderRole == "BUYER", text, createdAtEpochMillis)
 
