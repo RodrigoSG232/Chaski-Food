@@ -41,8 +41,9 @@ El repositorio incluye un sembrador idempotente exclusivo de `demo-chaski-hu15`.
 1. Levanta los emuladores y deja la terminal abierta:
    ```bash
    cd functions
-   CHASKI_ROUTE_FIXTURE=enabled CHASKI_RIDER_ACTIVATION=general npm run emulators   # sin CHASKI_RIDER_ACTIVATION, riderApi queda desactivada
+   CHASKI_ROUTE_FIXTURE=enabled CHASKI_RIDER_ACTIVATION=general npm run emulators   # Git Bash; sin CHASKI_RIDER_ACTIVATION, riderApi queda desactivada
    ```
+   En PowerShell el prefijo `VAR=x` no existe: `$env:CHASKI_ROUTE_FIXTURE='enabled'; $env:CHASKI_RIDER_ACTIVATION='general'; npm run emulators` (y `Remove-Item Env:CHASKI_ROUTE_FIXTURE, Env:CHASKI_RIDER_ACTIVATION` al terminar).
 2. Desde otra terminal, compila y crea el escenario deseado:
    ```bash
    npm --prefix functions run build
@@ -101,6 +102,28 @@ La carga administrativa es idempotente, exige credenciales fuera del repositorio
 | Instrumentadas | `.\gradlew.bat :app:connectedDebugAndroidTest` con AVD/teléfono y, si usan Firebase, los emuladores levantados |
 
 Compilar androidTest **no** equivale a ejecutarlas. Ejecuta las pruebas proporcionales al cambio; no toda la batería por rutina.
+
+### 2.2.1 Suite completa del emulador (procedimiento reproducible, 29-11)
+Valores LOCAL documentados (sin secretos): `CHASKI_RIDER_ACTIVATION=general`, `CHASKI_ROUTE_FIXTURE=enabled`, `CHASKI_NOTIFICATIONS_FIXTURE=enabled` en el **proceso del emulador**; `GCLOUD_PROJECT=demo-chaski-hu15`, `FIRESTORE_EMULATOR_HOST=127.0.0.1:8089`, `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099`, `STORAGE_EMULATOR_HOST=http://127.0.0.1:9199` en el **proceso de las pruebas**.
+Las variables ya **no se escriben a mano**: el lanzador portable `functions/test/runEmulatorSuite.cjs` las fija en el proceso de la CLI (el emulador de Functions las hereda) y ejecuta `firebase emulators:exec --project demo-chaski-hu15` con los servicios de cada suite; `emulatorSuites.cjs` fija las del proceso de pruebas. Funciona igual en **PowerShell, cmd y Git Bash** (Windows incluido).
+1. Comprobar que no quedan emuladores huérfanos (puertos 4000/4400/4500/8089/9099/9199/5001 libres). Cada suite arranca un emulador **nuevo** (sin `--import`), sin heredar datos.
+2. Desde `functions/`: `npm run build`.
+3. Ejecutar las suites **en serie** con los comandos siguientes.
+Ejecutar las suites en paralelo o sin las variables produce falsos fallos (404 de riderApi en DISABLED, 503 de cotización, listados saturados por datos residuales).
+
+**Suites (lanzador portable).** Cada `test/*.emulator.ts` pertenece a una sola suite en `functions/test/emulatorSuites.cjs`; la prueba unitaria `emulatorSuites.test.ts` falla si un archivo queda sin clasificar o repetido. Desde `functions/`, tras `npm run build`:
+- `npm run test:emulator:local` — solo auth+firestore+storage: reglas por REST, procesadores invocados directamente y foodApi en proceso (`connectedHandler.fixture`). Incluye `businessSuspensionRace` (carrera suspensión/creación de local; `CHASKI_RACE_ROUNDS`, por defecto 25).
+- `npm run test:emulator:http` — auth+firestore+storage+functions (foodApi/riderApi en `127.0.0.1:5001`); el lanzador fija `CHASKI_RIDER_ACTIVATION=general`, `CHASKI_ROUTE_FIXTURE=enabled`, `CHASKI_NOTIFICATIONS_FIXTURE=enabled` y `CHASKI_INCIDENT_EVIDENCE=ENABLED` (solo en el emulador del proyecto demo).
+- `npm run test:emulator:notifier` — mismos servicios y variables; integración real de `newOrderNotifier` (`orderHttp`): espera el estado terminal del evento.
+- `npm run test:emulator:all` — las tres, en serie (`&&`, válido en npm sobre cmd y sh).
+
+Valores de referencia del proceso de pruebas (los fija `emulatorSuites.cjs`, no hace falta exportarlos): `GCLOUD_PROJECT=demo-chaski-hu15`, `FIRESTORE_EMULATOR_HOST=127.0.0.1:8089`, `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099`, `STORAGE_EMULATOR_HOST=http://127.0.0.1:9199`. *Histórico: hasta el 29-11 esta sección daba comandos con prefijo `VAR=x` (solo Git Bash) y un bloque PowerShell manual; quedan sustituidos por el lanzador.*
+
+Resultado de referencia (29-11, obtenido antes de los commits finales, con el procedimiento manual anterior; **no se ha vuelto a ejecutar con el lanzador** en esta revisión documental): local 74/74, http 164/164, notifier 44/44; Functions unitarias 237/237; JVM 808/808; androidTest solo compilado. `deliveryQuotePersistence` falló una vez a nivel de archivo y pasó al repetir: si se repite, registrar la salida antes de reintentar. La carrera `businessSuspensionRace` (25 rondas: 96 creados, 4 denegados, 0 violaciones) solo prueba el emulador, no Cloud.
+
+**Prueba manual: checkout al salir y volver (N3).** 1) En LOCAL, abrir un local, añadir productos y llegar a la revisión del checkout con dirección y cotización. 2) Pulsar Inicio (app a segundo plano) menos de 60 s y volver: el checkout debe conservar datos sin panel. 3) Repetir esperando más de 60 s: debe verse «Actualizando permisos» y, al terminar, el mismo checkout con su estado (no «Verificando permisos» ni pantalla vacía); al confirmar, foodApi revalida la cotización (si venció, pide revisarla). 4) Con el modo avión al volver: panel sin conexión con «Volver a comprobar». 5) Cerrar sesión o cambiar de cuenta: el checkout no debe reaparecer. Anotar resultado, dispositivo y fecha; no cuenta como validado sin esta evidencia.
+
+**Medición de latencias `ChaskiAccess` (solo debug).** 1) Instalar el build debug (LOCAL o CONECTADO, indicándolo). 2) `adb logcat -c` y luego `adb logcat -s ChaskiAccess:D` (PowerShell: `adb logcat -s ChaskiAccess:D | Tee-Object accesos.txt`). 3) Ejercitar: arranque en frío, espera de renovación (≥ 50 s), segundo plano > 60 s y regreso, modo avión y regreso. 4) Extraer los valores `access facts ms=…` y `access facts cancelled ms=…` y contar `access renewal retry`. 5) Registrar mínimo, mediana y máximo por red (Wi-Fi, 4G, 3G simulada) y compararlos con el timeout efectivo de 10 s de la renovación y el presupuesto de 25 s. Las trazas no contienen tokens, UID ni correos; aun así, no publicar los logs completos.
 
 ### 2.3 CONECTADO (Firebase real)
 1. Coloca el JSON **legítimo** de `chaski-food-9adba` en `app/src/debug/google-services.json` (pídelo por el canal interno; nunca a Git).
@@ -190,6 +213,30 @@ Buenas prácticas:
 - Decisión aprobada DEC-HU34-29: **se conserva la interfaz actual del cliente** (Inicio, Buscar, Pedidos, Cuenta, catálogo, carrito, direcciones y Checkout); cambiarla requiere decisión explícita.
 - Si cambias una interfaz de forma relevante, anota en el PR (o en el estado) qué cambió y por qué. No hace falta documentar cada ajuste visual.
 - Comprueba estados de carga/error, textos largos, tamaños táctiles y accesibilidad.
+
+### 5.1 Pencil MCP: procedimiento verificado (28-11-2026)
+- `read_skill` solo devuelve el índice de la skill; la documentación de `execute` no está disponible en la sesión. **No se usan `console.log` ni `return`.** Las funciones verificadas en el uso real (HU17, HU21, HU22 y HU23) son:
+  - **Lectura:** `Get(nodo | document, visitor, {depth})`, `Print(...)`, `GetVariables()`, `FindEmptySpace({width,height,padding,direction,nodeId})`, `TakeScreenshot([ids])`.
+  - **Escritura:** `Insert(padre, nodo)`, `Copy(id, padre, props)`, `Update(id, props)`, `Delete(id)`, `Move(id, padre, índice)`, `Replace(id, nodo)`.
+  - **Exportación:** `Export([ids], "png", carpeta)`.
+- **Limitaciones:**
+  - las funciones auxiliares definidas en una llamada **no persisten** en la siguiente (hay que redefinirlas); los ids y las variables simples sí;
+  - un fallo revierte toda la llamada y devuelve un `editId` para corregirla con `edits`;
+  - los iconos son de `lucide`, y un nombre inexistente se reporta como incidencia.
+- **Inspección segura** (solo lectura), antes de escribir nada:
+  `Get(document,(n,c)=>{if(c.depth===0){if(/HU23/.test(n.name||""))Print(n.id,"|",n.name);c.skipChildren()}})`
+  y después `TakeScreenshot(["<id>"])`.
+- **Reglas:**
+  - frames nuevos con prefijo de historia, `placeholder:true` mientras se trabaja, ubicados con `FindEmptySpace`;
+  - no modificar frames aprobados de otras historias;
+  - las capturas para revisión se exportan a `docs/disenos_<HU>/` (carpeta local).
+- **Archivo del proyecto:** `C:\Users\dante\Downloads\untitled\untitled.pen` (contiene los frames HU04–HU34).
+
+### 5.2 Política de APK (28-11-2026)
+- No se genera un APK por historia ni se cambian `versionName`/`versionCode` al cerrar una historia.
+- Durante el desarrollo: compilar con tareas específicas (`:app:compileDebugKotlin`, `:app:testDebugUnitTest`, `:app:compileDebugAndroidTestKotlin`), probar Functions y el emulador, y corregir.
+- El APK CONECTADO se genera **solo cuando el responsable lo pide** para validar en su dispositivo, y puede incluir varias historias ya probadas.
+- Procedimiento de la ventana de despliegue acumulado (orden, recuperación, APK, humo): [DESPLIEGUE_ACUMULADO.md](DESPLIEGUE_ACUMULADO.md).
 
 ## 6. Herramientas y matriz de verificación
 

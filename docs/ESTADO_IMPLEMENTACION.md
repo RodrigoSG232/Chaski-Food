@@ -1,5 +1,113 @@
 # Estado de implementación de Chasqui Food
 
+## 0. Despliegue acumulado ejecutado — 30-11-2026 (01:00–01:20 UTC)
+- HEAD desplegado y compilado: `1944ef9` (`ramaDante`, 53 commits sin push). Commits nuevos: `9ae03de` (migración N1 en producción), `cbcb501` (DEC-HU34-28), `1944ef9` (versión 4 / 1.2.0-e6).
+- Cloud: índice `incidents` READY; `foodapi-00022-cez`, `riderapi-00010-kej` y `newordernotifier-00005-ced` al 100 %; Storage y Firestore Rules publicadas (Firestore idéntica al archivo local). GENERAL activo; `CHASKI_DELIVERY_CHAT` y `CHASKI_INCIDENT_EVIDENCE` desactivados.
+- Migración N1: 22/22 configuraciones en dos tandas (5 + 17), 0 conflictos y 0 errores; 0 `updatedBy` restantes; 22 registros privados.
+- APK 1.2.0-e6 (versionCode 4, CONECTADO) generado en `C:\Users\dante\Desktop\DSM_PROYECTO\apk_chaski\ChaskiFood-1.2.0-e6-vc4-CONECTADO-1944ef9.apk`. **Instalado** con `adb install -r` en el celular del responsable (LLY-LX3) sobre 3 / 1.1.1-e6, sin desinstalar ni borrar datos; la app arranca sin errores. Pruebas de humo manuales **pendientes**; detalle en DESPLIEGUE_ACUMULADO §9.
+- Sin validar en CONECTADO: las HU que dependen de la prueba manual con el APK nuevo; HU26 con fotos (desactivadas); HU25 (desactivado); integración conjunta con Rider.
+
+## 0.A Estado vigente — 29-11-2026 (previo al despliegue)
+> Esta sección es la **única fuente del estado actual**. La sección «Estado al 28-11-2026» y todo lo que aparece bajo «Antecedentes históricos» se conservan como evidencia y **no** describen el estado vigente cuando lo contradicen.
+> Criterio: «Implementado (local)» = código y pruebas automatizadas en esta máquina; **no** equivale a terminado. Nada que dependa de pruebas manuales, Cloud, Rider o IA se marca como cerrado.
+
+**Cloud:** sin cambios respecto del 28-11 (foodapi-00021-gif, riderapi-00009-seb, newordernotifier-00004-nar; `CHASKI_RIDER_ACTIVATION=general`). Todo lo de esta etapa está **en la rama `ramaDante`, sin desplegar**: bloque B (`8c525ec`…`9075f48`) y las correcciones finales del 29-11 en **siete commits ejecutados** `b8ee112`, `5a60f83`, `2c08314`, `b5aeabe`, `4456482`, `5a872a0`, `bae3b4d` (**HEAD `bae3b4d`**). *Histórico: antes de esos commits este párrafo decía «correcciones finales sin commit».* El estado de push se comprueba con `git status`/`git log origin/ramaDante..` antes de afirmarlo. Reglas, índices y foodApi nuevos **no** publicados. Revisiones a verificar con `gcloud` antes de cualquier despliegue.
+
+**Verificaciones realmente ejecutadas (29-11, local):** Functions 237/237; emulador por suites separadas local 74/74, http 164/164, notifier 44/44 (`deliveryQuotePersistence` falló una vez a nivel de archivo y pasó al repetir); JVM 808/808; androidTest **compilado, no ejecutado** (sin AVD). Carrera de suspensión: 25 rondas, 96 creados, 4 denegados, 0 violaciones (solo emulador).
+
+| HU / criterio | Implementación | Pruebas automatizadas | Despliegue | Validación manual / externa | Pendiente |
+|---|---|---|---|---|---|
+| HU01 | Correo duplicado con mensaje propio (`FirebaseErrorMessages`) | JVM | Cloud (versión anterior); cambio local | Pendiente | Prueba manual de registro |
+| HU03 | Teléfono editable (`+519XXXXXXXX`) y usado en pedidos nuevos vía cotización (`buyerContact.ts`, alternativa A) | Functions y emulador | **No desplegado** | Pendiente | Desplegar foodApi + APK; comprobar `customer.phone` en Rider |
+| HU06 | `observations` no vacía también en reglas | Emulador (reglas) | Reglas no publicadas | — | Publicar reglas (autorización) |
+| HU10 | `prepTimeMinutes` entero 1–1440; esquemas exactos de categorías/productos | Emulador (reglas), JVM | Reglas no publicadas | Pendiente | Publicar reglas tras comparar con las publicadas |
+| Catálogo (opción A + N2) y N1-B | Lectura pública condicionada; `store_product_config_editors` con `getAfter`, sin `updatedBy`; migración dry-run | Emulador (`catalogReadRules`, `commercialRules`, `storeProductConfigMigration`) | No publicado | — | Migración real en Cloud y reglas (autorización) |
+| HU18 | Cancelación solo en `PENDING_CONFIRMATION`; resto deriva a HU26 | JVM y emulador | No desplegado | Pendiente | Prueba manual |
+| HU21–HU24 | Sin cambios (ver tabla del 28-11) | — | Cloud | Excepciones y tracking con Rider **pendientes** | Prueba integral conjunta |
+| HU25 | Chat contextual: `expectedChatId`/409 `CHAT_CHANGED`, `AccessLost`, mensajes solo con chat `OPEN`, cierre con el flag apagado | Emulador (`deliveryChat`, `deliveryChatRules`), JVM | **No desplegado**; `CHASKI_DELIVERY_CHAT` | Pendiente | Contrato con Rider (RID-05); prueba manual |
+| HU26 | Reporte, seguimiento y gestión admin; evidencias opción B (PUT binario a foodApi, `ifGenerationMatch:0`, SHA-256 de servidor, `storage.rules` deny-all) | Emulador y JVM | **No desplegado**; `CHASKI_INCIDENT_EVIDENCE` desactivado por defecto | Pendiente | Riesgo: foto de 5 MB no cabe en 15 s con 1–3 Mbps; foodApi `maxInstances 1` |
+| HU27 | Valoraciones y puntuaciones reales en descubrimiento | JVM y emulador | No desplegado | Pendiente | Prueba manual |
+| HU28 | **3 dashboards** (ventas, operación, productos) vía `view=` | `dashboardPolicy.test`, emulador | **No desplegado** (Cloud tiene 1) | Pendiente | Validar las 3 vistas en Cloud |
+| HU30–HU31 | Room v5 (`pending_ratings`), WorkManager con 5 workers, offline/reconexión | JVM; androidTest compilado sin ejecutar | APK no generado | Pendiente | Ejecutar `Migration*Test`/`SyncWorkersTest` en AVD; prueba manual offline |
+| HU34 | N3 (pausa/resume, «Actualizando permisos», `ViewModelStore` conservado, trazas `ChaskiAccess`), administración con correo verificado (`email_verified` en foodApi y reglas; DEC-HU34-28, antes mal rotulada «CA34-10») | JVM y emulador | No desplegado | Pendiente | Medir latencias (GUIA §2.2.1); prueba manual de checkout al volver |
+| CA34-10 | **Parcial.** Conflicto propietario+responsable detectado y bloqueado sin precedencia (409 `AUTHORIZATION_CONFLICT` → `AccessResolution.Conflict`, solo historial personal); prevención al aprobar/asignar/vincular | JVM y emulador (ver DECISIONES, cierre 29-11) | No desplegado | — | **Brecha:** protocolo de resolución por cerrar (sin operación administrativa; hoy solo `REVOKE` del otro propietario) |
+| HU29, HU32, HU33 | No iniciadas en este repositorio (Rodrigo; IA/micrófono) | — | — | — | Bloque G |
+| CE07 | WorkManager: 5 workers | JVM; androidTest sin ejecutar | — | — | Ejecución en dispositivo |
+| CE08 | Room v5 con migraciones no destructivas 1→5 | JVM; prueba de migración sin ejecutar | — | — | Ejecutar prueba de migración |
+| CE09 | Cumple en código: 3 dashboards | Emulador | No desplegado | Pendiente | Validación en Cloud |
+| CE06 | **Cumplido en implementación** (confirmación docente; la validación CONECTADO sigue pendiente). Corrutinas + Retrofit `suspend` hacia foodApi (`DeliveryQuoteApi`, `AccessFactsApi`, `DeliveryChatApi`, `IncidentsApi`, `OrderApi`, `BuyerOrdersApi`, `StoreOrdersApi`, `DashboardApi`…); API externa HeiGIT consumida desde el backend. **Confirmación docente (29-11):** Retrofit consumiendo nuestro backend es válido | JVM (repositorios HTTP) y emulador | Parte en Cloud; cambios del bloque no desplegados | Validación CONECTADO pendiente del despliegue acumulado | Humo en CONECTADO (DESPLIEGUE_ACUMULADO §7) |
+| CE10 | **Parcial (2 de 3):** GPS (HU04/HU15) y cámara (HU10/HU26) implementados; micrófono pendiente, asignado a Rodrigo (HU29, IA) | JVM | — | — | Micrófono; no se declara cumplido completo |
+| CE11 | IA | — | — | — | Depende de HU29/HU32/HU33 |
+| CE12 / EN04 | Sin firma ni AAB | — | — | — | Jan Max |
+
+**Riesgos y limitaciones conocidas:** timeout efectivo de 10 s en la renovación del lease (D-C8); tiempos 60/50/12/25 s sin calibración medida (solo D-C8 es decisión formal); carga estimada ≈72 llamadas/h por usuario y 6–10 lecturas por llamada (estimación); foodApi `maxInstances 1` y timeout 15 s; pantallas ficticias retiradas (tarjeta, métodos de pago, referidos, cuentas sociales).
+
+## 0.0 Estado al 28-11-2026 (histórico; sustituido por §0)
+
+**Cloud (`chaski-food-9adba`, `southamerica-west1`, codebase `food-local`, Node 22):**
+- foodApi `foodapi-00021-gif`, riderApi `riderapi-00009-seb` y newOrderNotifier `newordernotifier-00004-nar`, 100 % del tráfico (28-11, código de los commits `92dee92`…`8cd6c02`). Recuperación: `foodapi-00020-qaf`, `riderapi-00008-vuy`, `newordernotifier-00003-gef`.
+- `CHASKI_RIDER_ACTIVATION=general` en las dos (desde el 27-11).
+- newOrderNotifier sin cambios desde E6.
+- Limpiezas L1–L4 (27-11) y F3 (28-11) **ejecutadas**; Authentication intacta (10 cuentas). Quedan 4 negocios, 3 locales, 10 perfiles y 6 pedidos históricos (el piloto y 5 rechazados).
+- La simulación operativa e histórica de Food está **retirada** y desplegada.
+
+| Historia | Implementación | Pruebas automatizadas | Despliegue | Validación manual / externa | Pendiente |
+|---|---|---|---|---|---|
+| HU01–HU04 | Implementado | JVM y emulador | Cloud | Validado (CONECTADO) | Prueba dedicada de perfil |
+| HU05–HU13 | Implementado (con huecos, ver Excel ESTADO_REAL) | JVM y emulador | Cloud | Parcial | Reenvío OBSERVED E2E, fotos, FilterScreen y `FakeDiscoverRepository` (bloque C) |
+| HU14–HU20 | Implementado | JVM y emulador | Cloud | Validado (CONECTADO) | Caso «Otro» de HU19 |
+| HU21 | Flujo principal implementado y **validado E2E con Rider** (piloto 22/23-11) | Excepciones automatizadas (PIN, bloqueo, desbloqueo) | Cloud | Excepciones manuales con Rider **pendientes** | Prueba integral conjunta |
+| HU22 | Implementado; **piloto E2E exitoso**; GENERAL activo | Emulador (eventos, cobro, conciliación) | Cloud | Liberación, entrega fallida, discrepancia y tracking con Rider **pendientes** | Prueba integral; RID-01…08 |
+| HU23 | **Implementación independiente completa**, commit `827b83d`: pantalla `order_tracking/{orderId}`, mapa con 3 marcadores y precisión en metros, polling único, estados de negocio y pago | Functions 190/190, emulador 229/229, JVM 684/684; androidTest compilado (no ejecutado) | **Desplegado** (`foodapi-00021-gif`) | Validación visual en APK, GPS real de Rider, instrumentadas | Prueba integral con Rider |
+| HU24 | `RIDER_ARRIVED`, commit `bc0fafe` | Emulador y JVM | **Desplegado** (`newordernotifier-00004-nar`, `riderapi-00009-seb`) | Avisos reales en el dispositivo | Prueba integral con Rider |
+| HU25–HU27 | No iniciadas (la maqueta `OrderRatingScreen` se conserva para HU27) | — | — | — | Bloque B |
+| HU28 | 1 dashboard con 3 gráficos (MPAndroidChart) | `dashboardPolicy.test`, emulador | Cloud | Pendiente | 2 dashboards más (bloque C, CE09) |
+| HU29, HU32, HU33 | No iniciadas (Rodrigo; el código Gemini no está en Git) | — | — | — | Bloque G |
+| HU30–HU31 | Room parcial; sin WorkManager | Room | APK | — | Política offline (bloque D) |
+| HU34 | Implementado; exclusividad entre negocios verificada | Emulador | Cloud | Validado | Mejoras de responsables, verificación de correo y menú Cuenta (bloque C) |
+| EN04 | Sin firma ni AAB | — | — | — | Jan Max |
+
+**Deuda técnica vigente:**
+- La prueba intermitente `orderHttp` «parallel identical HTTP submissions» no se reprodujo en la última suite (229/229); ahora registra el estado y código de cada respuesta si vuelve a fallar.
+- Prueba instrumentada sin ejecutar: el AVD `Pixel_7` no arranca.
+
+**Política de APK (28-11):** no se genera un APK por historia; solo cuando el responsable lo pida (ver DECISIONES).
+
+---
+## 0.1 Registro acumulado de despliegue (bloques C y B, sin desplegar)
+**Bloque B (29-11): 11 commits locales `8c525ec`…`9075f48`, sin push.** Revocación HU34 aplicada también a las subidas (permiso del responsable revalidado en Storage Rules contra su `store_managers`). Pendientes de mantenimiento para la auditoría general: limpieza controlada de evidencias abandonadas (permisos vencidos no consumidos; dry-run previo), reutilizar `JpegEncoder` en pantallas comerciales, política de retención de conversaciones, concesión IAM de Storage Rules, verificación en Cloud de la eliminación de tokens de descarga (el emulador no la soporta) y estabilidad de `orderHttp.emulator` en Windows (ECONNRESET y carrera con el notificador, intermitentes y previos). Detalle del bloque: foodApi (valoraciones, incidencias, permisos de subida, evidencia admin, chat); riderApi (procesamiento de eventos: incidencia DELIVERY_FAILED y ciclo del chat); Firestore Rules (`delivery_chats` lectura del comprador); Storage Rules (`incident_evidence/{uid}/{orderId}/{permitId}/{1-3}` con `firestore.get` del permiso); índice `incidents(status, createdAt)` de grupo de colección; variable `CHASKI_DELIVERY_CHAT` **sin definir** en producción. **IAM:** las reglas de Storage que consultan Firestore requieren que el agente de servicio de Storage tenga `roles/firebaserules.firestoreServiceAgent`; Firebase CLI lo solicita en el primer `deploy --only storage` (confirmar la concesión con autorización; no se modificó). newOrderNotifier sin cambios.
+
+Política (28-11): se acumula en local hasta completar las funcionalidades independientes (incluida HU27); un despliegue anticipado solo con justificación y autorización.
+| Recurso | Cambio | Compatibilidad | Pruebas Cloud pendientes |
+|---|---|---|---|
+| foodApi | `GET /api/v1/commercial/dashboard?view=sales\|operations\|products` (`contractVersion:2`); sin `view` sigue v1 | El APK instalado usa v1 sin cambios | Las 3 vistas con un propietario y un responsable reales |
+| riderApi | `pickedUpAt` al aplicar `PICKED_UP` (aditivo; sin migración) | Contrato Rider sin cambios | Primer recojo real |
+| Índices / reglas | Ninguno nuevo (se reutilizan `businessId+createdAt`, `businessId+completedAt`; categorías por `businessId`) | — | — |
+| foodApi | `POST /api/v1/admin/business-suspensions` (D-C9); `ASSIGN`/`REVOKE` con continuidad D-C10 (409 `STORE_ORDERS_NEED_MANAGER`) | APK actual: la suspensión directa queda bloqueada al publicar reglas; el APK nuevo usa foodApi | Suspensión y retiro reales con datos autorizados |
+| Reglas Firestore | `businessDecision` sin APPROVED→SUSPENDED desde el cliente (D-C9) | Publicar **después** de foodApi y con el APK nuevo distribuido | Comparar con las publicadas antes de desplegar |
+| Dependencias Android | Vico 2.3.0 (D2) | Sin cambios de toolchain | — |
+**Transición completa (no solo Functions):** 1) publicar foodApi (y riderApi para `pickedUpAt`); 2) generar y validar el APK cuando el responsable lo pida; 3) recién entonces publicar las reglas que bloquean la suspensión directa del cliente. foodApi incluye además la revocación urgente D-C10. Commits del código pendiente de despliegue: `036033b`…`dd4a3c7`. Recuperación: foodapi-00021-gif, riderapi-00009-seb y las reglas publicadas actuales.
+
+## 0.2 Bloque D (HU30/HU31) — estado local, sin commits
+
+> **Cierre del bloque D (28-11, local, sin commit):** HU30 y HU31 implementadas con interfaz (diseños IhJBP y b6Uth aprobados) en 10 commits locales 8b7cfa5..2872702, sin push, cada árbol validado. JVM 740/740; `assembleDebug` y androidTest compilan; `Migration3To4Test` y `SyncWorkersTest` NO ejecutados (sin AVD). Validación manual offline/reconexión pendiente.
+- Implementado: privacidad local (D-D2/D-D4), Room v4 + `offer_cache`, WorkManager con 4 workers, recuperación de compras, revocación y registro FCM, `operationId` estables (HU04/HU20).
+- Pendiente: integración visual de la caché (Inicio, Buscar, detalle) y estados de recuperación en checkout, tras aprobar Pencil `IhJBP`/`b6Uth`; ejecución de androidTest (`Migration3To4Test`, `SyncWorkersTest`) en un AVD.
+- Sin cambios de backend, reglas ni índices.
+
+## Antecedentes históricos (no vigentes; se conservan como evidencia)
+
+**Actualización — 27-11-2026 (cierre del piloto E6 y replanificación):** el piloto `pilot:burger-este` se **ejecutó** el 22/23-11 con el pedido `32281a64…aea7e`. Los 5 eventos de Rider se aceptaron (un primer ARRIVED_AT_MERCHANT recibió 422 y Rider lo corrigió y reenvió), el PIN se verificó al primer intento, hubo PICKED_UP y COMPLETED_SUCCESSFULLY, y el cobro `CASH` fue de 5082 céntimos, igual al total, con el pago en `PAID`. **El flujo principal de HU21/HU22 está validado en CONECTADO.** Quedan pendientes, solo manualmente con Rider: PIN incorrecto, bloqueo y desbloqueo, liberación y reasignación, entrega fallida, discrepancia de cobro y tracking (Rider no envió ningún `PUT …/tracking`; el polling observado fue de ≈23 s frente a los 15 s acordados). Cloud: `foodapi-00017-soc` y `riderapi-00006-vex`, ambas en `pilot:burger-este`; GENERAL no está activado. Excepto este párrafo, las menciones anteriores de «E6 no ejecutada» son históricas. Están vigentes:
+- **Responsabilidades:** Rodrigo — HU29, HU32 y HU33 (IA y micrófono); Dante — el resto de funcionalidades; Jan Max — publicación (EN04).
+- **APK:** no se mantiene compatibilidad con APK antiguos de Food; sí con el contrato Food–Rider `/integration/v1`.
+- **Datos Firebase:** son de prueba. Reglas de limpieza en [DECISIONES §Limpieza de datos](DECISIONES.md). Dry-run L1–L4 preparado (152 documentos y 4 archivos de Storage, sin ejecutar) en `docs/BLOQUE2_LIMPIEZA_GENERAL_BACKLOG_2026-11-27.md` (local).
+- **Criterios académicos con brecha:** CE07 (WorkManager), CE09 (hay 1 dashboard con 3 gráficos y se requieren 3 dashboards), CE10 (micrófono; GPS y cámara implementados), CE11 (IA); CE06 pasa a «Cumple (implementación)» por confirmación docente del 29-11 y CE12 (Play).
+- **Limpieza L1–L4 EJECUTADA (27-11):** manifiesto `d4eba611…4141`, 152 documentos Firestore y 4 archivos de Storage borrados con precondiciones y respaldo persistente fuera del repositorio. Authentication 10/10 intacta. Quedan 4 negocios, 3 locales, 10 perfiles y 8 pedidos históricos; 0 pedidos activos. **GENERAL ACTIVADO (27-11)** tras confirmar el aviso a Ángel: `foodapi-00018-jid` y `riderapi-00007-fud`, 100 % del tráfico, ambas con `CHASKI_RIDER_ACTIVATION=general`; invocador sin cambios; recuperación a 00017-soc/00006-vex (pilot). HU21/HU22 «En progreso» (aprobado): flujo principal validado y excepciones manuales en la prueba integral. HU34: exclusividad entre negocios verificada, sin brecha.
+- **Retirada de la simulación (27-11, LOCAL, sin commit ni despliegue):** se eliminan las rutas `simulate-pickup`, `simulate-arrival`, `simulate-payment` y `confirm-received` (ahora 404), `FoodDeliverySimulationService`, `SimulatedPayment*` y `simulationStage` de la bandeja del local. En Android se quitan los botones, las llamadas, los resultados y el estado `paying`. Se conservan, solo para lectura, los históricos (`paymentSimulation`/`fulfillmentSimulation.outcome`) y el laboratorio LOCAL de eventos Rider (`hu23Simulation`). Pruebas: Functions 188/188 y emulador 230/230 (el seed del marketplace, con el emulador de Storage); JVM 678/678; androidTest compilado (no ejecutado); `assembleDebug` CONECTADO OK. **Desplegado solo foodApi → `foodapi-00019-yex`** (GENERAL; riderApi 00007-fud y newOrderNotifier no dependen de los módulos cambiados); las 4 rutas responden 404 en Cloud. Sin commit. Manifiesto F3 de pedidos históricos simulados (2 pedidos, 30 documentos, `780776ec…fd6d`) preparado, sin ejecutar.
+- **28-11:** F3 ejecutada (2 pedidos simulados, 30 documentos; Auth 10/10). Compatibilidad histórica de la simulación retirada y desplegada: **foodapi-00020-qaf / riderapi-00008-vuy** (GENERAL). GPS del piloto: 0 PUT tracking en los logs (ninguna evidencia de tracking recibido en Food). HU23/HU24 en local, sin desplegar: `storeLocation`/`destinationLocation` en el tracking del comprador y aviso `RIDER_ARRIVED`. Functions 189/189, emulador 229/229, JVM OK. Interfaz de HU23 pendiente del diseño en Pencil.
+- **28-11 (tarde):** diseños HU23 en Pencil creados (frames `K2ZHqj`, `IAP6k`, `xV1wz`, `goOF8`), **pendientes de aprobación visual**. El commit aislado de retirada de simulación está preparado y validado en un worktree (Functions 188/188; emulador 228/229, con el fallo intermitente conocido de `orderHttp` «parallel identical»; JVM 678/678; `assembleDebug` OK), sin ejecutar.
+- **Pendientes con Rider:** centralizados en `docs/PENDIENTES_INTEGRACION_RIDER.md` (local).
+
 **Actualización Cloud — 14-11-2026:** se publicó únicamente `foodApi` desde el commit `de669af` (incluye `f81533a`, HU18/HU19) en `chaski-food-9adba`, revisión `foodapi-00011-tot` (`ACTIVE`, 100 % del tráfico; retorno: `foodapi-00010-wuf`). Primera compilación Cloud con npm (`package-lock.json`); Cloud Build `SUCCESS`. Configuración, secreto `HEIGIT_API_KEY` v1 e IAM sin cambios; `riderApi` y `newOrderNotifier` no se desplegaron. El código publicado coincide byte a byte con `de669af`; sin errores en registros tras el arranque.
 **Actualización Cloud — 14-11-2026 (HU20):** se publicó únicamente `foodApi` desde el commit `1be7a39` (rediseño HU20), revisión `foodapi-00012-net` (100 % del tráfico; retorno: `foodapi-00011-tot`). `riderApi` y `newOrderNotifier` no se desplegaron. Dante validó manualmente HU20 en Android CONECTADO.
 
@@ -12,7 +120,7 @@
 
 Vocabulario: **implementado** = código integrado; **verificado** = hay evidencia de ejecución; **validado en Cloud** = probado con el APK CONECTADO contra `chaski-food-9adba`. Una pantalla o un commit no cierran una historia por sí solos.
 
-## 1. Estado por historia
+## H1. Estado por historia (histórico al 27-11-2026; sustituido por §0)
 
 | Historias | Estado | Notas |
 |---|---|---|
@@ -37,13 +145,13 @@ Vocabulario: **implementado** = código integrado; **verificado** = hay evidenci
 
 HU34 no figura en la planificación original del curso: es una historia acordada por el equipo (sus decisiones vigentes están en [DECISIONES](DECISIONES.md)).
 
-## 2. Estado de Firebase Cloud (31-10-2026)
+## H2. Estado de Firebase Cloud (31-10-2026; histórico)
 - **Functions:** `foodApi` (revisión `foodapi-00003-vab`, 31-10, con las rutas HU17; punto de retorno `foodapi-00002-naj`) y `newOrderNotifier` ACTIVE en `southamerica-west1`, trigger Eventarc sobre `order_events/{eventId}`, secreto `HEIGIT_API_KEY` habilitado. **`checkoutApi` eliminada.**
 - **Reglas:** las de `firestore.rules` (publicadas el 31-10, idénticas al repositorio). **Índices:** los 3 de `firestore.indexes.json` en READY; el de HU17 (`food_orders` `buyerUid ASC, createdAt DESC, __name__ DESC`) se publicó el 31-10 sin alterar los 2 anteriores.
 - **Datos comerciales:** limpieza L1/L2 hecha; solo queda **CevicheVictory** como negocio de prueba (aprobado, 2 locales, 1 categoría, 2 productos, 4 precios), con un responsable VERIFIED y un dispositivo registrado. Hay **tres pedidos de prueba** `PENDING_CONFIRMATION` (útiles para HU19): el de HU16 y **dos creados a propósito** al validar Checkout de HU17 el 31-10, cada uno con su evento. `users` y Authentication no se tocaron.
 - Publicación (30–31-10): limpieza de datos ficticios (L1/L2), despliegue de funciones (D), registro y aprobación de negocio (E1), asignación y vinculación de responsable (E2), reglas (G) y pedido completo con aviso (F), cada fase con autorización. El detalle por fases queda en el registro histórico local de Dante.
 
-## 3. Evidencia vigente
+## 3. Evidencia por fecha (histórica; el estado vigente está en §0)
 Verificación HU24 en esta rama (08-11-2026): Functions compila; **150/150** pruebas unitarias y verificación del paquete Cloud aprobadas. Auth/Firestore/Functions Emulator con datos sintéticos: **49/49** pruebas de notificaciones, bandeja, decisiones, listo y Rider aprobadas en dos lotes (22 y 27). Android CONECTADO: APK Debug generado y **618/618** pruebas JVM aprobadas. `git diff --check` sin errores. El transporte real FCM, la pulsación del aviso en un dispositivo y los flujos Rider reales requieren validación posterior al despliegue autorizado. No se desplegó código HU24 ni se hizo commit o push; la concesión IAM de Rider fue una operación Cloud posterior y separada.
 
 Verificación HU23 sobre el código de esta rama (08-11-2026): Functions compila y pasa **150/150 unitarias**; **31/31 pruebas de integración** en Auth/Firestore/Functions Emulator (seguimiento HU23, consultas del comprador y bandeja del local), incluido el CLI de simulación. Paquete Cloud verificado: excluye tests y laboratorio. Android genera APK y APK de pruebas; pruebas JVM aprobadas. La ejecución instrumentada y revisión visual del mapa quedan pendientes: ADB no reportó dispositivo ni AVD conectado. Host de backend Node **24.13.1**; runtime declarado **22**, pendiente de repetir en esa versión antes de publicar. No se consultó ni modificó Cloud.

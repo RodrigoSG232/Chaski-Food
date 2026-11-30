@@ -3,19 +3,19 @@
 Chaski Food **provee** la API de integración `riderApi`; el **backend** de Chaski Rider la **consume**. La app Android Rider nunca llama a esta API ni accede a Firestore de Food.
 
 **Referencia completa del contrato VIGENTE.**
-- **Última actualización:** 16-11-2026.
+- **Última actualización:** 28-11-2026 (estado vigente; el contrato `/integration/v1` no cambió desde el 16-11).
 - **Resumen de cambios y checklist de integración:** [CAMBIOS_CONTRATO_RIDER_E6](CAMBIOS_CONTRATO_RIDER_E6.md).
 - **Decisiones de Food:** [DECISIONES § Integración con Chaski Rider](DECISIONES.md#integración-con-chaski-rider-hu21-bhu22-15-11-2026).
 
 ## Estado actual
 | | Valor |
 |---|---|
-| Revisión desplegada de riderApi | **`riderapi-00004-moq`** (código `0db8d81`, publicado en `ramaDante`); runtime `nodejs22`; `southamerica-west1` |
-| Revisión desplegada de foodApi | `foodapi-00013-hij` |
-| Integración (`CHASKI_RIDER_ACTIVATION`) | **DISABLED** (variable sin definir): listado vacío; detalle y eventos → 404 para los pedidos que no iniciaron el flujo Rider |
-| Comprobado | Pruebas automatizadas en LOCAL (emulador); en CLOUD, revisiones, IAM, variables y registros sin errores |
-| **Pendiente (G6)** | Pruebas HTTP **autenticadas** con la cuenta real de Rider: 200 con listado vacío, 404 en el detalle y comprobación de la identidad |
-| **Pendiente (G8)** | Activar `pilot:<storeId>` y las pruebas conjuntas de negocio |
+| Revisión desplegada de riderApi | **`riderapi-00009-seb`** (28-11-2026; contrato sin cambios: solo emite el aviso interno `RIDER_ARRIVED` al comprador ante `ARRIVED_AT_CUSTOMER`); runtime `nodejs22`; `southamerica-west1` |
+| Revisión desplegada de foodApi | `foodapi-00021-gif` (28-11-2026) |
+| Integración (`CHASKI_RIDER_ACTIVATION`) | **`general`** en las dos Functions desde el 27-11-2026 (antes: DISABLED → `pilot:burger-este`) |
+| Comprobado | Piloto E2E en `burger-este` (22/23-11): 5 eventos, PIN al primer intento, cobro CASH igual al total. Pruebas automatizadas LOCAL en verde |
+| **Pendiente** | Pruebas conjuntas de los casos excepcionales y del tracking (Food no ha recibido ningún `PUT …/tracking`) |
+> Historial de estados anteriores: §10 y §11.
 
 **Marcas:**
 - **[ACORDADO]:** diseño aprobado por ambos equipos;
@@ -60,14 +60,14 @@ Food no crea ni administra repartidores. Rider es la autoridad sobre ofertas, as
 - **Comunicación:** REST entre backends. Los proyectos Firebase son independientes.
 - **Consulta:** cada **15 s** mientras haya repartidores disponibles (ajustable). En cada pasada se recorren **todas** las páginas desde el inicio y se deduplica por `orderId`. Que un pedido no aparezca, o que falle una consulta, no prueba que se haya asignado o cancelado: los pedidos conocidos se reconcilian con el detalle (§4).
 - **Pedido sin repartidor:** sigue `READY_FOR_PICKUP`. No hay cancelación automática.
-- **Una sola vía:** los pedidos gestionados por Rider avanzan solo con sus eventos; Food rechaza sus propias simulaciones sobre ellos (`409 RIDER_MANAGED` en foodApi, no en riderApi).
+- **Una sola vía:** los pedidos gestionados por Rider avanzan solo con sus eventos. *(Antecedente: hasta el 27-11 foodApi rechazaba sus simulaciones sobre esos pedidos con `409 RIDER_MANAGED`; esas rutas de Food se retiraron y ya no existen.)*
 
 ## 3. `GET /integration/v1/orders` — pedidos disponibles
 - **Parámetros:** `limit` (1–50, por defecto 20) y `cursor` (opcional). Cualquier otro parámetro, un valor repetido o un cursor inválido → `400 INVALID_REQUEST`.
 - **Elegibilidad:**
   - `status = READY_FOR_PICKUP`, con `readyAt`, **sin asignación** y **sin bloqueo de recojo**;
   - local dentro del ámbito de activación (§10);
-  - pago de un tipo admitido: efectivo pendiente (`CASH_ON_DELIVERY` + `PENDING`) o **prepago simulado antiguo** (`payment.status:"PAID"`, `amountToCollectMinor: 0`).
+  - pago de un tipo admitido: efectivo pendiente (`CASH_ON_DELIVERY` + `PENDING`). *(El «prepago simulado antiguo» se retiró el 28-11-2026: ya no existen pedidos de ese tipo y no se ofrecen.)*
   - Los pedidos bloqueados se siguen solo por el detalle.
 - **Orden:** `readyAt` ascendente y desempate por id del documento. La elegibilidad se aplica **antes** de completar la página.
 - **Paginación:**
@@ -129,7 +129,7 @@ Se usa para:
 }
 ```
 
-- **`payment.amountToCollectMinor`** = `totalMinor` (subtotal + reparto + propina) si el pago está `PENDING`, y `0` si ya está `PAID` (prepago simulado antiguo o cobro registrado). En un pedido `COMPLETED` el resultado del cobro se lee en `collectionStatus` y `collectionReview`, no en `amountToCollectMinor`.
+- **`payment.amountToCollectMinor`** = `totalMinor` (subtotal + reparto + propina) si el pago está `PENDING`, y `0` si ya está `PAID` (cobro registrado por Rider o conciliado). En un pedido `COMPLETED` el resultado del cobro se lee en `collectionStatus` y `collectionReview`, no en `amountToCollectMinor`.
 - **Fechas:** todas en ISO 8601 UTC con milisegundos. `dispatch` y `tracking` no incluyen campos internos (`payloadHash`, `receivedAt` ni el `riderId` del tracking).
 
 **Campos del recojo:**
@@ -153,7 +153,7 @@ Se usa para:
 | Evento | `collection` |
 |---|---|
 | `COMPLETED_SUCCESSFULLY` en efectivo pendiente | **Obligatorio** `{method, amountMinor (1–10 000 000), currency:"PEN"}` |
-| `COMPLETED_SUCCESSFULLY` de un **prepago simulado antiguo** (`payment.status:"PAID"`) | `null` (clave presente); con dinero → 422 |
+| `COMPLETED_SUCCESSFULLY` con el cobro ya registrado (`payment.status:"PAID"`) | `null` (clave presente); con dinero → 422. *(Antes aplicaba al prepago simulado, retirado el 28-11)* |
 | `COMPLETED_UNSUCCESSFULLY` | `null` (clave presente); con dinero → **422** |
 | Cualquier otro evento | Clave **ausente** |
 
@@ -299,9 +299,9 @@ Se documenta para que Rider entienda el ciclo.
 
 ## 10. Activación, piloto y despliegue coordinado
 - **`CHASKI_RIDER_ACTIVATION`** (configuración de Food):
-  - sin definir → **DISABLED** (estado actual);
+  - sin definir → **DISABLED**;
   - `pilot:<storeId>,<storeId>` → solo esos locales;
-  - `general` → todos los locales;
+  - `general` → todos los locales (**estado actual**, desde el 27-11-2026);
   - cualquier otro valor → 503.
 - **Fuera del ámbito:**
   - el pedido no se ofrece;
@@ -311,9 +311,9 @@ Se documenta para que Rider entienda el ciclo.
 - **Versión:** se mantiene `/integration/v1`. Rider confirmó que retirar `customer.id` y `pickupCode` del listado es compatible con su adaptador.
 - **Orden de activación:**
   1. ✔ Food desplegó el contrato nuevo con DISABLED;
-  2. Rider despliega su versión compatible y prueba la autenticación con DISABLED (**G6**);
-  3. Food activa `pilot:<storeId>` (**G8**) y se hacen las pruebas conjuntas;
-  4. `general` tras validar el piloto.
+  2. ✔ Rider desplegó su versión compatible y probó la autenticación;
+  3. ✔ Food activó `pilot:burger-este` (22-11) y el flujo principal se validó de extremo a extremo;
+  4. ✔ `general` desde el 27-11-2026 (tras limpiar los datos de prueba: 0 pedidos antiguos ofrecidos).
 
 ## 11. Historial de versiones publicadas
 | Fecha | Revisión | Contenido |
@@ -321,7 +321,11 @@ Se documenta para que Rider entienda el ciclo.
 | 08-11-2026 | `riderapi-00001-xeg` | Versión inicial: solo prepago simulado (`PAID` + simulación), listado sin orden ni cursor y **con** `pickupCode` y `customer.id`, `payment {flow:"PREPAID_SIMULATION",…}`, `PICKED_UP` sin verificación, sin `collection` (422), `invoker:"private"` |
 | 16-11-2026 | `riderapi-00002-win` | Contrato nuevo (E1–E5): efectivo, paginación por `readyAt`, PIN protegido, verificación y bloqueo, `collection`, conciliación, piloto. **El despliegue vació el IAM directo** |
 | 16-11-2026 | `riderapi-00003-tew` | G7-A: invocador directo declarado en el código (solo la cuenta Rider) |
-| 16-11-2026 | **`riderapi-00004-moq`** | G7-B: verificación criptográfica del llamador (§1). **Vigente** |
+| 16-11-2026 | `riderapi-00004-moq` | G7-B: verificación criptográfica del llamador (§1) |
+| 22-11-2026 | `riderapi-00006-vex` | Mismo código; `pilot:burger-este` (piloto) |
+| 27-11-2026 | `riderapi-00007-fud` | Mismo código; `general` |
+| 28-11-2026 | **`riderapi-00008-vuy`** | Retirada del prepago simulado (ningún pedido afectado). Contrato `/integration/v1` sin cambios |
+| 28-11-2026 | **`riderapi-00009-seb`** | HU24: aviso `RIDER_ARRIVED` al comprador (interno de Food). Contrato sin cambios. **Vigente** |
 
 Los procedimientos internos de despliegue y de IAM de Food no forman parte de este contrato.
 
