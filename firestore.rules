@@ -298,7 +298,7 @@ service cloud.firestore {
     }
 
     function admin() {
-      // CA34-10: el claim admin solo vale con correo verificado.
+      // DEC-HU34-28: el claim admin solo vale con correo verificado.
       return signedIn()
         && request.auth.token.get('admin', false) == true
         && request.auth.token.get('email_verified', false) == true;

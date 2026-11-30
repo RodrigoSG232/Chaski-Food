@@ -100,7 +100,7 @@ export class CommercialAccessService {
   }
 
   async execute(actor: CommercialIdentity, command: CommercialCommand) {
-    // CA34-10/HU34-28: la excepcion administrativa exige claim admin y correo verificado (igual que requireFoodAdmin).
+    // DEC-HU34-28: la excepcion administrativa exige claim admin y correo verificado (igual que requireFoodAdmin).
     if (["PREPARE", "APPROVE"].includes(command.action) && !verifiedAdmin(actor)) throw new CommercialAccessError("FORBIDDEN", 403);
     const auditRef = this.db.doc(`audit_logs/access_${digest([actor.uid, command.operationId])}`);
     const requestHash = digest(command);
