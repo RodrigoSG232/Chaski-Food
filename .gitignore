@@ -83,3 +83,5 @@ app/google-services.json
 
 # N1: respaldos locales de migraciones (contienen UID; nunca a Git)
 *.backup.json
+# N1: manifiestos de dry-run de la migración (configId y hashes; revisables, no versionados)
+*.migration-manifest.json
