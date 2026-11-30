@@ -1,17 +1,20 @@
 import { Timestamp } from "firebase-admin/firestore";
 import { OrderHttpError } from "../orders/orderRequest";
 import { validId } from "../access/commercialAccessPolicy";
+import { DASHBOARD_VIEWS, DashboardView } from "./dashboardViews";
 
-export type DashboardQuery = { businessId: string; storeId: string | null; days: 7 | 30 | 90 };
+/** view null = contract v1 (temporary, D-C1); a view selects one of the three v2 dashboards. */
+export type DashboardQuery = { businessId: string; storeId: string | null; days: 7 | 30 | 90; view: DashboardView | null };
 export type DashboardOrder = { id: string; data: Record<string, unknown> };
 const limaOffset = 5 * 60 * 60 * 1000;
 
 export function parseDashboardQuery(raw: Record<string, unknown>): DashboardQuery {
-  if (Object.keys(raw).some(key => !["businessId", "storeId", "days"].includes(key)) ||
+  if (Object.keys(raw).some(key => !["businessId", "storeId", "days", "view"].includes(key)) ||
       !validId(raw.businessId) || (raw.storeId !== undefined && !validId(raw.storeId)) ||
-      typeof raw.days!=="string" || !["7", "30", "90"].includes(raw.days)) throw new OrderHttpError("INVALID_REQUEST",400);
+      typeof raw.days!=="string" || !["7", "30", "90"].includes(raw.days) ||
+      (raw.view !== undefined && !DASHBOARD_VIEWS.includes(raw.view as DashboardView))) throw new OrderHttpError("INVALID_REQUEST",400);
   return {businessId:raw.businessId,storeId:(raw.storeId as string | undefined)??null,
-    days:Number(raw.days) as 7|30|90};
+    days:Number(raw.days) as 7|30|90,view:(raw.view as DashboardView | undefined)??null};
 }
 
 /** Inclusive Lima calendar days; the server clock determines the window. */
@@ -60,8 +63,7 @@ export function aggregateDashboard(input: {businessId:string;storeIds:string[];d
     if(!(completedAt instanceof Timestamp))throw new OrderHttpError("DATA_INCONSISTENT",503,true);
     const bucket=buckets.get(day(completedAt));
     if(!bucket)throw new OrderHttpError("DATA_INCONSISTENT",503,true);
-    const outcome=(d.riderIntegration as {deliveryOutcome?:unknown}|undefined)?.deliveryOutcome ??
-      (d.fulfillmentSimulation as {outcome?:unknown}|undefined)?.outcome;
+    const outcome=(d.riderIntegration as {deliveryOutcome?:unknown}|undefined)?.deliveryOutcome;
     if(d.status!=="COMPLETED" || !["SUCCESS","UNSUCCESSFUL"].includes(String(outcome)))
       throw new OrderHttpError("DATA_INCONSISTENT",503,true);
     if(outcome==="SUCCESS") {

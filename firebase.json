@@ -27,6 +27,7 @@
         "tmp",
         "temp",
         "**/scripts/verifyPackage.cjs",
+        "**/scripts/listOrphanIncidentEvidence.cjs",
         ".npmrc",
         "**/*credentials*.json",
         "**/*firebase-adminsdk*.json",

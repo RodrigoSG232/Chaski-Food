@@ -1,6 +1,6 @@
 # Arquitectura y entornos de Chasqui Food
 
-Referencia: rama `ramaDante` / `main` al 31-10-2026 (HU15, HU16 y HU34 integradas). Describe cómo funciona el sistema **según el código**; el estado de cada historia y los pendientes están en [ESTADO_IMPLEMENTACION](ESTADO_IMPLEMENTACION.md) y la forma de trabajar en [GUIA_DESARROLLO](GUIA_DESARROLLO.md). Si este documento y el código difieren, prevalece el código: corrige el documento.
+Referencia: rama `ramaDante`, HEAD `bae3b4d` (29-11-2026). Los siete commits finales `b8ee112..bae3b4d` (`b8ee112`, `5a60f83`, `2c08314`, `b5aeabe`, `4456482`, `5a872a0`, `bae3b4d`) están en la rama y **no están desplegados** (ver [DESPLIEGUE_ACUMULADO](DESPLIEGUE_ACUMULADO.md)). *Histórico: la primera versión de este documento describía `main` al 31-10-2026 (HU15, HU16 y HU34).* Describe cómo funciona el sistema **según el código**; el estado de cada historia y los pendientes están en [ESTADO_IMPLEMENTACION](ESTADO_IMPLEMENTACION.md) y la forma de trabajar en [GUIA_DESARROLLO](GUIA_DESARROLLO.md). Si este documento y el código difieren, prevalece el código: corrige el documento.
 
 ## 1. Visión general
 
@@ -21,7 +21,7 @@ Android (Kotlin/Compose)  ──Firebase Auth──►  identidad (ID token)
 ## 2. Android
 
 ### Tecnología
-Kotlin, Jetpack Compose + Material 3, un único módulo Gradle `app` (paquete `com.chaskifood.app`), `minSdk 24`, `targetSdk 37`, Java 11. Hilt (DI), corrutinas + `Flow`/`StateFlow`, Navigation Compose, Retrofit + OkHttp + kotlinx.serialization, Room 2.7 (base `chaski_food.db`), DataStore, Firebase (Auth, Firestore, Storage, Messaging), Coil (imágenes), MapLibre (mapa de direcciones). **No se usa WorkManager.**
+Kotlin, Jetpack Compose + Material 3, un único módulo Gradle `app` (paquete `com.chaskifood.app`), `minSdk 24`, `targetSdk 37`, Java 11. Hilt (DI), corrutinas + `Flow`/`StateFlow`, Navigation Compose, Retrofit + OkHttp + kotlinx.serialization, Room 2.7 (base `chaski_food.db`), DataStore, Firebase (Auth, Firestore, Storage, Messaging), Coil (imágenes), MapLibre (mapa de direcciones y seguimiento HU23), MPAndroidChart 4.0.1 (dashboards HU28) y **WorkManager** (5 workers; ver «Persistencia y trabajo en segundo plano»). *Histórico: hasta el bloque D (28-11) no se usaba WorkManager.*
 
 ### Organización
 Feature-first con capas por feature en `app/src/main/java/com/chaskifood/app/`:
@@ -46,21 +46,29 @@ Dirección: Presentation → Domain ← Data. `core/` contiene infraestructura c
 | `feature/discover`, `search`, `home`, `restaurants` | Descubrimiento de locales por dirección/horario/cobertura, búsqueda y detalle de ofertas. |
 | `feature/cart` | **HU14**: carrito por UID en Room con validación remota de oferta. |
 | `feature/checkout` | **HU15/HU16**: revisión de compra (`FirebaseCheckoutRepository`), cotización y elegibilidad (foodApi), confirmación idempotente y recuperación (`CheckoutOrderOperations`, intenciones en Room). |
-| `feature/orders` | Bandeja del responsable (`StoreOrdersScreen`, `HttpStoreOrdersRepository`), respuesta HU19, ampliación de tiempo HU20, compras propias HU17 y cancelación HU18 (`BuyerOrdersScreen`, `BuyerOrderDetailScreen`, `HttpBuyerOrdersRepository`). Las pantallas de seguimiento/valoración siguen siendo **demostrativas**. |
+| `feature/orders` | Bandeja del responsable (`StoreOrdersScreen`, `HttpStoreOrdersRepository`), respuesta HU19, ampliación de tiempo HU20, compras propias HU17 y cancelación HU18 (`BuyerOrdersScreen`, `BuyerOrderDetailScreen`, `HttpBuyerOrdersRepository`). El seguimiento del comprador (HU23, `BuyerTrackingViewModel`) consulta foodApi. *Histórico: seguimiento y valoración fueron demostrativos hasta HU23/HU27.* |
+| `feature/rating` | **HU27**: valoración propia de un pedido `COMPLETED` (`OrderRatingScreen`), cola local `pending_ratings` (Room) y envío diferido con `RatingSubmissionWorker`. |
+| `feature/dashboard` | **HU28**: `DashboardScreen` con tres vistas (`DashboardView.SALES`, `OPERATIONS`, `PRODUCTS`) sobre `GET commercial/dashboard?view=…` (`HttpDashboardRepository`). |
+| `feature/chat`, `feature/incidents` | HU25 (chat contextual) y HU26 (incidencias y evidencias); en Cloud siguen desactivados por interruptor. |
 | `feature/menu`, `main` | Contenedor principal y piezas de ejemplo. |
 
 Módulos Hilt (todos en `SingletonComponent`): `AccessDataModule`, `DatabaseModule`, `FirebaseModule`, `NetworkModule`, `NotificationsModule`, `AddressDataModule`, `AuthDataModule`, `BusinessDataModule`, `CartDataModule`, `CatalogDataModule`, `CheckoutDataModule`, `DiscoverDataModule`, `StoreOrdersDataModule`, `SearchDataModule`.
 
-### Room (versión 3, `exportSchema = true`)
-Tablas `app_config`, `carts`, `cart_items` (carrito por UID) y `checkout_intents` (intenciones de compra recuperables por `ownerUid` + `intentId`). Migraciones `MIGRATION_1_2` y `MIGRATION_2_3`, esquemas en `app/schemas/`. **Nunca** migraciones destructivas ni borrado de bases como solución.
+### Room (versión 5, `exportSchema = true`)
+Tablas `app_config`, `carts`, `cart_items` (carrito por UID), `checkout_intents` (intenciones recuperables por `ownerUid` + `intentId`), `offer_cache` (v4) y `pending_ratings` (v5, HU27). Migraciones `MIGRATION_1_2`, `MIGRATION_2_3`, `MIGRATION_3_4` y `MIGRATION_4_5`; esquemas en `app/schemas/`. *Histórico: la v3 original solo tenía las cuatro primeras tablas.* **Nunca** migraciones destructivas ni borrado de bases como solución.
 
 ### Sesión, autorización y navegación (HU34)
 - FirebaseAuth es la autoridad de sesión. La identidad compartida publica `AccessIdentityState` con *generación* (cambia en cada login/cuenta) y *revisión* (cambia con token, correo o verificación).
-- `SharedAccessContext` pide a foodApi `GET /access/facts` y resuelve la experiencia (`CLIENT`, `OWNER`, `MANAGER`) + capacidades con `ResolveAccess`. El resultado vale **60 s** (lease) y se **renueva en segundo plano a los 50 s**; un fallo de red deja caducar la lease (bloqueo seguro), sin reintentos en bucle.
-- Al salir de una pantalla comercial se **revalida en segundo plano** si la lease sigue vigente; abrir la app, volver de segundo plano, reconectar, caducar o pulsar «Volver a comprobar» hacen un refresco bloqueante («Verificando permisos»).
+- `SharedAccessContext` pide a foodApi `GET /access/facts` y resuelve la experiencia (`CLIENT`, `OWNER`, `MANAGER`) + capacidades con `ResolveAccess`. El resultado vale **60 s** (lease) y se **renueva en segundo plano a los 50 s**; **D-C8 (28-11, cambia la decisión anterior «sin reintentos»):** ante un fallo de red se hacen como máximo **2 reintentos breves y secuenciales** (validez/30, ≈2 s) mientras la lease siga vigente; un fallo nunca extiende la lease, una revocación recibida se publica al instante y, agotados los reintentos, la lease caduca (bloqueo seguro).
+- Al salir de una pantalla comercial se **revalida en segundo plano** si la lease sigue vigente.
+- **Ciclo de vida (N3, 29-11-2026, sustituye el refresco bloqueante al volver):** en `ON_STOP` solo se **pausa** la renovación (`SharedAccessContext.pause`); la lease conserva su caducidad real y las acciones se bloquean en cuanto vence. En `ON_START` y al reconectar, `resume`: con lease vigente, renovación silenciosa inmediata; vencida, nueva consulta de hechos con el token vigente (sin `reload()` ni token forzado, que quedan para «Ya verifiqué» y «Volver a comprobar»). Si la carga corresponde a la **misma sesión** (lease vencida o renovación horaria del token), el panel es «Actualizando permisos»: el contenido privado sigue oculto, pero el `ViewModelStore` del destino y su estado guardable se conservan. Solo un primer inicio, un cambio de cuenta o la muerte del proceso muestran «Verificando permisos».
+- El `ViewModelStore` de cada destino protegido se limpia al cambiar identidad o capacidades (revocación incluida) y al salir del destino, **no** al pasar a segundo plano. Conservar el checkout no prolonga una cotización: foodApi la revalida.
+- Trazas `ChaskiAccess` (solo `BuildConfig.DEBUG`): motivo, duración medida, resultado y reintentos; nunca tokens, UID ni correos.
+- **Límite conocido de D-C8:** al renovar a los 50 s quedan 10 s de lease, así que el timeout efectivo es min(10 s, 12 s); un timeout por lentitud agota la lease y no deja margen a los reintentos (que sí cubren fallos rápidos). Los valores 60/50/12/25 s son decisiones del proyecto sin calibración medida (ver PENDIENTES de medición).
 - Las guardas de navegación (`protectedComposable`) muestran paneles restrictivos (reconciliación, conflicto, error, sin conexión) con **«Volver a comprobar» y «Cerrar sesión»**.
 - Una invitación de responsable PENDING se vincula automáticamente (BIND) una vez por identidad si el correo está verificado; el backend decide la elegibilidad.
-- El administrador no es una experiencia: es el claim `admin` que añade la sección **Cuenta → Administración**.
+- El administrador no es una experiencia: es el claim `admin` que añade la sección **Cuenta → Administración**. Solo vale con **correo verificado** (foodApi `verifiedAdmin`, reglas `admin()`; DEC-HU34-28 — antes mal rotulado «CA34-10» en DECISIONES y en comentarios de código).
+- **Exclusividad (CA34-10, parcial):** propietario (APPROVED/SUSPENDED) + asignación VERIFIED del mismo UID → foodApi responde 409 `AUTHORIZATION_CONFLICT` (`assertExclusive`) y Android resuelve `AccessResolution.Conflict` con solo historial personal, sin precedencia. El protocolo de resolución sigue sin cerrar.
 - Toda autorización cliente es UX; **la autoridad son foodApi y las reglas de Firestore**.
 
 ## 3. Backend `foodApi` (Cloud Functions v2)
@@ -90,6 +98,9 @@ Estructura: `foodApiHandler.ts` (enrutado HTTP y traducción de errores) → ser
 | `POST stores/{storeId}/orders/{orderId}/decision` | HU19 | Responsable VERIFIED asignado acepta `{action:ACCEPT, estimatedPreparationMinutes:5–180}` (`PREPARING`) o rechaza `{action:REJECT, reason, explanation?}` (`REJECTED`); cuerpo estricto, sin campos extra. Propietario u otro local = 403; pedido ya respondido o cancelado = 409; aceptar con negocio no `APPROVED` o local no `ACTIVE` = 423. Repetir la misma decisión es idempotente. Compite atómicamente con HU18. |
 | `POST stores/{storeId}/orders/{orderId}/preparation-extensions` | HU20 | Responsable VERIFIED asignado amplía `{operationId:UUIDv4, additionalMinutes:5–60, expectedEstimateRevision}` solo en `PREPARING`; responde la nueva hora, revisión y minutos ampliados. Propietario, otro local o comprador = 403; estado distinto = 409 `ORDER_STATE_CHANGED`; revisión desactualizada = 409 `ESTIMATE_REVISION_CHANGED`; mismo `operationId` con otros datos = 409 `OPERATION_CONFLICT`. El antiguo `PUT …/preparation-estimate` se retiró por completo (ruta inexistente → 404). |
 | `PUT` / `DELETE devices/{installationId}` | HU16/HU24 | Registro/retirada del dispositivo FCM para una cuenta autenticada; los destinatarios se reautorizan al enviar. |
+| `GET me/orders/{orderId}/tracking` | HU23 | Seguimiento del comprador (proyección explícita; ubicación solo tras el recojo y antes de terminar). |
+| `GET`/`POST me/orders/{orderId}/rating`, `GET store-ratings` | HU27 | Valoración propia de un pedido `COMPLETED` y agregados públicos por local (nunca valoraciones individuales ni comentarios). |
+| `GET commercial/dashboard?view=sales\|operations\|products` | HU28 | Métricas agregadas para propietario o responsable VERIFIED. |
 | `GET access/facts` | HU34 | Hechos de acceso de la cuenta (propiedad, asignaciones, locales). |
 | `GET access/revision`, `POST access/assignment-revision` | HU34 | Revisiones del índice para control de concurrencia. |
 | `POST access/operations` | HU34 | Operaciones comerciales: `REGISTER`, `RESUBMIT`, `APPROVE` (admin), `ASSIGN`, `REVOKE`, `BIND`, `PREPARE` (admin, sin UI). Idempotentes por `operationId` y auditadas. |
@@ -136,7 +147,7 @@ HU22 incorpora `riderApi` como Cloud Function v2 separada y privada por IAM. El 
 
 HU23 añade `GET me/orders/{orderId}/tracking` a `foodApi`: autentica al comprador y proyecta una lista explícita de campos desde ese snapshot. La ubicación solo se entrega después del recojo y antes de terminar. No cambia las reglas de Firestore, los índices ni el esquema Room.
 
-HU28 añade `GET commercial/dashboard` a `foodApi`. El servidor valida propiedad o asignaciones VERIFIED mediante el índice comercial HU34 y devuelve únicamente métricas agregadas, sin documentos de pedido. Consulta pedidos creados y pedidos completados en ventanas independientes de 7, 30 o 90 días calendario de Lima. Ventas suma `subtotalMinor` solo cuando `status=COMPLETED`, `paymentStatus=PAID` y el resultado de Rider o de la simulación Food es `SUCCESS`; no incluye reparto ni propina. El indicador operativo es la proporción de decisiones aceptadas frente a rechazadas para pedidos creados en la ventana. Android usa MPAndroidChart 4.0.1 (Compose) y la misma URL de `foodApi`. Contrato y límites: [HU28_DASHBOARD](HU28_DASHBOARD.md).
+HU28 añade `GET commercial/dashboard` a `foodApi`, con tres vistas (`view=sales`, `operations`, `products`) que Android solicita por separado. El servidor valida propiedad o asignaciones VERIFIED mediante el índice comercial HU34 y devuelve únicamente métricas agregadas, sin documentos de pedido. Consulta pedidos creados y pedidos completados en ventanas independientes de 7, 30 o 90 días calendario de Lima. Ventas suma `subtotalMinor` solo cuando `status=COMPLETED`, `paymentStatus=PAID` y el resultado de Rider o de la simulación Food es `SUCCESS`; no incluye reparto ni propina. El indicador operativo es la proporción de decisiones aceptadas frente a rechazadas para pedidos creados en la ventana. Android usa MPAndroidChart 4.0.1 (Compose) y la misma URL de `foodApi`. Contrato y límites: [HU28_DASHBOARD](HU28_DASHBOARD.md).
 
 En Android, `BuyerTrackingViewModel → BuyerOrdersRepository ← HttpBuyerOrdersRepository` alimenta una tarjeta dentro del detalle existente. Consulta cada 10 segundos mientras la pantalla está RESUMED, retrocede a 20/30 segundos ante fallos y se detiene al finalizar. Conserva la última respuesta ante fallos transitorios y la borra al cambiar la sesión o perder autorización. El reloj monotónico anclado al tiempo del servidor evita rejuvenecer muestras al modificar el reloj del teléfono o recrear la tarjeta. Reutiliza MapLibre sin pedir ubicación del dispositivo; no interpola trayectos. ETA opcional de Rider y simulador exclusivamente LOCAL: [HU23_SEGUIMIENTO](HU23_SEGUIMIENTO.md).
 | `store_notices` | Bloque de reglas heredado sin datos ni código que lo use (ver pendientes) | — |
@@ -147,6 +158,10 @@ Las imágenes de locales/productos se guardan en Storage bajo `businesses/{busin
 - `firestore.rules` (versionado) = reglas **publicadas** desde el 31-10-2026. Cierran a clientes toda escritura comercial que debe pasar por foodApi, exigen vinculación VERIFIED coherente con el índice para operar como responsable y terminan con una denegación general.
 - `firestore.indexes.json`: 5 índices compuestos (`delivery_quotes`; `food_orders` para la bandeja, compras propias y las dos ventanas de HU28 por `businessId`/fecha).
 - Las pruebas de reglas están en `functions/test/commercialRules.emulator.ts` (y casos Android en `FirestoreRulesClientEmulatorTest`).
+- **N1-B · último editor de `store_product_configs` (29-11; en los commits `5a60f83`/`5a872a0`, sin desplegar; *el rótulo anterior «local, sin commit» es histórico*):** el documento público ya no lleva `updatedBy` (las reglas lo prohíben al crear/actualizar y solo permiten eliminarlo). La trazabilidad vive en `store_product_config_editors/{configId}` (`lastEditorUid`, `updatedAt == request.time`), escrita en el **mismo batch** que la configuración; las reglas lo exigen con `getAfter`. Lectura solo para admin y propietario del negocio. Documentos antiguos: `functions/test/maintenance/migrateStoreProductConfigEditors.cjs` (dry-run por defecto; `--apply` solo en emulador; el modo de producción lo prepara otro bloque, ver DESPLIEGUE_ACUMULADO paso 6). Pruebas: `storeProductConfigMigration`, `catalogReadRules`, `commercialRules` (emulador).
+- **HU26-B · evidencias de incidencias:** los clientes no acceden a `incident_evidence/` (`storage.rules` deny-all); la subida es `PUT` binario a foodApi, que escribe con `ifGenerationMatch: 0` y SHA-256 calculado en el servidor. Interruptor `CHASKI_INCIDENT_EVIDENCE` desactivado por defecto (Cloud sin definir → 403 `EVIDENCE_DISABLED`). Detalle en DECISIONES (29-11).
+- **HU03-A · teléfono del pedido:** `orders/buyerContact.ts` normaliza `users/{uid}.phone` para la cotización y para `createOrder`; ausente o inválido → `null`. Rider lo recibe como `customer.phone` sin cambio de contrato.
+- **Suites de emulador:** cada `functions/test/*.emulator.ts` pertenece a una única suite (`local`, `http`, `notifier`) en `functions/test/emulatorSuites.cjs`; comandos en GUIA_DESARROLLO §2.2.1.
 
 ## 5. Entornos LOCAL y CONECTADO
 
@@ -179,3 +194,13 @@ Comandos completos de cada entorno: [GUIA_DESARROLLO §2](GUIA_DESARROLLO.md#2-e
 - `google-services.json` real, `local.properties`, keystores: fuera de Git.
 - La cuenta de servicio de Compute ejecuta las funciones; Eventarc/Pub/Sub tienen los roles necesarios para el trigger.
 - No publicar tokens, UID, correos ni datos de usuarios en commits, documentos o capturas.
+
+## Persistencia y trabajo en segundo plano (bloque D, 28-11)
+- **Room v5** (`chaski_food.db`, migraciones 1→2→3→4→5 no destructivas, esquemas `app/schemas/.../1–5.json`): `app_config`, `carts`/`cart_items`, `checkout_intents`, `offer_cache` (oferta pública por UID + `addressId`) y `pending_ratings` (valoraciones pendientes de envío, HU27). La v4 fue la del bloque D; la v5 añade la tabla de valoraciones.
+- **WorkManager**: cinco workers (`CoroutineWorker` con Hilt), todos como trabajo único:
+  - `TokenRevocationWorker` y `DeviceRegistrationWorker` (`core/notifications/NotificationWork.kt`, `KEEP`): retirada y registro del dispositivo FCM.
+  - `CheckoutReconciliationWorker` (`feature/checkout/data/sync/CheckoutReconciliationWork.kt`, `KEEP`): reconciliación de confirmaciones inciertas, con límite de intentos.
+  - `RatingSubmissionWorker` (`feature/rating/data/RatingSubmissionWork.kt`, `APPEND_OR_REPLACE`): envío de valoraciones pendientes (HU27).
+  - `OfferCachePruneWorker` (`feature/search/data/local/OfferCachePruneWork.kt`, periódico, `KEEP`): poda de `offer_cache`.
+- Inicialización por `ChaskiApplication` (`Configuration.Provider` + `HiltWorkerFactory`; inicializador por defecto retirado del manifiesto). `core/sync/SyncScheduler` notifica a los `SyncContributor` de cada feature al arrancar y al cambiar de cuenta.
+- **Privacidad local:** `core/firebase/FirestoreCachePolicy` (caché en memoria y transición segura) y `core/session/SessionLocalDataCleaner` (limpieza por cuenta en el logout explícito, `AccountScopedStore`).

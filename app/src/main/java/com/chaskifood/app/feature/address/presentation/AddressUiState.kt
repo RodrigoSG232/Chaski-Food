@@ -16,7 +16,12 @@ data class AddressEditorState(
     // Un alta sin respuesta concluyente solo puede reenviarse con el mismo ID y contenido.
     val pendingCreate: Boolean = false,
     val errors: Map<AddressField, AddressValidationError> = emptyMap(),
-)
+    /** D-D5: an update was sent with [operationId]; editing the draft afterwards must start a NEW operation. */
+    val attempted: Boolean = false,
+) {
+    /** A modified draft after an attempt never reuses the previous id (the receipt would mark it as applied). */
+    fun edited(): AddressEditorState = if (attempted) copy(operationId = java.util.UUID.randomUUID().toString(), attempted = false) else this
+}
 
 data class AddressDeleteState(val addressId: String, val replacementId: String? = null)
 

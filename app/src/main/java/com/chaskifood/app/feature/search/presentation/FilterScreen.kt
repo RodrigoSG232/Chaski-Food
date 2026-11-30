@@ -1,26 +1,24 @@
 package com.chaskifood.app.feature.search.presentation
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,316 +27,172 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.chaskifood.app.feature.search.domain.OfferCategory
+import com.chaskifood.app.feature.search.domain.OfferFilters
+import com.chaskifood.app.feature.search.domain.OfferSort
+import com.chaskifood.app.feature.search.domain.PriceInput
+import com.chaskifood.app.feature.search.domain.parsePriceInput
 import com.chaskifood.app.ui.components.ChaskiAppBar
 import com.chaskifood.app.ui.components.ChaskiButton
-import com.chaskifood.app.ui.components.ChaskiFlowBottomBar
-import com.chaskifood.app.ui.components.FlowTab
+import com.chaskifood.app.ui.components.ChaskiButtonVariant
+import com.chaskifood.app.ui.components.ChaskiTextField
 import com.chaskifood.app.ui.theme.ChaskiBackground
 import com.chaskifood.app.ui.theme.ChaskiDimens
-import com.chaskifood.app.ui.theme.ChaskiPrimary
-import com.chaskifood.app.ui.theme.ChaskiTextMuted
+import com.chaskifood.app.ui.theme.ChaskiTheme
+import java.math.BigDecimal
 
-private val sortOptions = listOf("Entrega rápida", "Recomendados", "Más cercanos", "Más populares")
-private val dietOptions = listOf("Vegetariano", "Sin gluten", "Más populares")
-private val cuisineOptions = listOf(
-    "Todos",
-    "Cena",
-    "Hamburguesas",
-    "Pizza",
-    "Sopas",
-    "Desayunos",
-    "Americana",
-    "Papas",
-    "Italiana",
-)
-private val priceOptions = listOf("Upto $5", "Hasta $10", "Hasta $15")
-private val feeOptions = listOf("Upto $5", "Hasta $10", "Hasta $15")
+internal val OfferSort.label: String get() = when (this) {
+    OfferSort.DEFAULT -> "Predeterminado"
+    OfferSort.PRICE_ASC -> "Menor precio"
+    OfferSort.PRICE_DESC -> "Mayor precio"
+    OfferSort.NEAREST_STORE -> "Local más cercano"
+    OfferSort.FASTEST_PREPARATION -> "Menor tiempo de preparación"
+}
 
-private val defaultSort = "Recomendados"
-private val defaultDiet = "Sin gluten"
-private val defaultCuisine = "Americana"
-private val defaultFee = "Upto $5"
+internal fun centsText(cents: Long?): String = cents?.let { BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty()
+
+/** Draft being edited; parsed with the same domain rules the ViewModel applies. */
+internal data class FilterDraft(val categoryId: String?, val min: String, val max: String, val sort: OfferSort) {
+    private val minInput get() = parsePriceInput(min)
+    private val maxInput get() = parsePriceInput(max)
+    val minError: String? get() = if (minInput is PriceInput.Invalid) "Ingresa un monto válido (hasta 2 decimales)." else null
+    val maxError: String? get() = when {
+        maxInput is PriceInput.Invalid -> "Ingresa un monto válido (hasta 2 decimales)."
+        filters?.isRangeValid == false -> "Debe ser mayor o igual al mínimo."
+        else -> null
+    }
+    /** null when a field is not a valid amount: the draft cannot be applied. */
+    val filters: OfferFilters? get() {
+        val a = minInput; val b = maxInput
+        if (a is PriceInput.Invalid || b is PriceInput.Invalid) return null
+        return OfferFilters((a as? PriceInput.Valid)?.cents, (b as? PriceInput.Valid)?.cents, sort)
+    }
+    val applicable: Boolean get() = filters?.isRangeValid == true
+}
+
+/**
+ * HU13 (C2, Pencil prvhb/Oisxg): real filters over the loaded offer. Shown as a full-screen dialog of the search screen
+ * so it shares OfferSearchViewModel; the draft survives rotation and only "Ver N resultados" applies it.
+ */
+@Composable
+internal fun OfferFilterDialog(
+    categories: List<OfferCategory>,
+    appliedCategoryId: String?,
+    applied: OfferFilters,
+    previewCount: (String?, OfferFilters) -> Int,
+    onApply: (String?, OfferFilters) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        var categoryId by rememberSaveable { mutableStateOf(appliedCategoryId) }
+        var min by rememberSaveable { mutableStateOf(centsText(applied.minPriceCents)) }
+        var max by rememberSaveable { mutableStateOf(centsText(applied.maxPriceCents)) }
+        var sortName by rememberSaveable { mutableStateOf(applied.sort.name) }
+        val draft = FilterDraft(categoryId, min, max, OfferSort.valueOf(sortName))
+        OfferFilterContent(
+            categories = categories,
+            draft = draft,
+            resultCount = draft.filters?.takeIf { it.isRangeValid }?.let { previewCount(draft.categoryId, it) },
+            onCategory = { categoryId = it },
+            onMin = { min = it },
+            onMax = { max = it },
+            onSort = { sortName = it.name },
+            onReset = { categoryId = null; min = ""; max = ""; sortName = OfferSort.DEFAULT.name },
+            onApply = { draft.filters?.let { onApply(draft.categoryId, it) } },
+            onBack = onDismiss,
+        )
+    }
+}
 
 @Composable
-fun FilterScreen(
+internal fun OfferFilterContent(
+    categories: List<OfferCategory>,
+    draft: FilterDraft,
+    resultCount: Int?,
+    onCategory: (String?) -> Unit,
+    onMin: (String) -> Unit,
+    onMax: (String) -> Unit,
+    onSort: (OfferSort) -> Unit,
+    onReset: () -> Unit,
+    onApply: () -> Unit,
     onBack: () -> Unit,
-    onTabSelected: (FlowTab) -> Unit,
-    onShowResults: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    var selectedSort by rememberSaveable { mutableStateOf(defaultSort) }
-    var selectedDiet by rememberSaveable { mutableStateOf(defaultDiet) }
-    var selectedCuisine by rememberSaveable { mutableStateOf(defaultCuisine) }
-    var selectedPrice by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedFee by rememberSaveable { mutableStateOf(defaultFee) }
-
-    fun clearAll() {
-        selectedSort = defaultSort
-        selectedDiet = defaultDiet
-        selectedCuisine = defaultCuisine
-        selectedPrice = null
-        selectedFee = defaultFee
-    }
-
-    Scaffold(
-        modifier = modifier,
-        containerColor = ChaskiBackground,
-        bottomBar = {
-            Column {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(ChaskiBackground)
-                        .padding(
-                            start = ChaskiDimens.ScreenPadding,
-                            end = ChaskiDimens.ScreenPadding,
-                            top = ChaskiDimens.SpacingSm,
-                            bottom = ChaskiDimens.SpacingXs,
-                        ),
-                ) {
-                    ChaskiButton(
-                        text = "MOSTRAR LOS 8 RESULTADOS",
-                        onClick = onShowResults,
-                    )
-                }
-                ChaskiFlowBottomBar(
-                    selected = FlowTab.Home,
-                    onTabClick = onTabSelected,
-                )
-            }
-        },
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding).consumeWindowInsets(innerPadding),
-            contentPadding = PaddingValues(bottom = ChaskiDimens.SpacingLg),
+    Column(Modifier.fillMaxSize().background(ChaskiBackground).systemBarsPadding()) {
+        ChaskiAppBar(title = "Filtros", onBackClick = onBack)
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = ChaskiDimens.ScreenPadding),
+            verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd),
         ) {
-            item(key = "appbar") {
-                ChaskiAppBar(
-                    title = "Filtros",
-                    onBackClick = onBack,
-                    actions = {
-                        ClearAllPill(onClick = ::clearAll)
-                    },
-                )
+            if (categories.isNotEmpty()) {
+                SectionTitle("Categoría")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingSm)) {
+                    item(key = "all") { FilterChip(selected = draft.categoryId == null, onClick = { onCategory(null) }, label = { Text("Todas") }) }
+                    items(categories, key = { it.id }) { category ->
+                        FilterChip(selected = draft.categoryId == category.id, onClick = { onCategory(category.id) }, label = { Text(category.name) })
+                    }
+                }
             }
-
-            item(key = "sort") {
-                RadioGroup(
-                    options = sortOptions,
-                    selected = selectedSort,
-                    onSelect = { selectedSort = it },
-                    background = Color.White,
-                )
+            SectionTitle("Precio del producto")
+            Row(horizontalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd)) {
+                val numbers = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                ChaskiTextField(draft.min, onMin, Modifier.weight(1f), label = "Mínimo (S/)", placeholder = "Sin mínimo",
+                    isError = draft.minError != null, supportingText = draft.minError, keyboardOptions = numbers)
+                ChaskiTextField(draft.max, onMax, Modifier.weight(1f), label = "Máximo (S/)", placeholder = "Sin máximo",
+                    isError = draft.maxError != null, supportingText = draft.maxError, keyboardOptions = numbers)
             }
-
-            item(key = "diet-header") {
-                SectionHeader(title = "Tipo de dieta")
+            SectionTitle("Ordenar por")
+            Column(Modifier.selectableGroup()) {
+                OfferSort.entries.forEach { sort ->
+                    Row(
+                        Modifier.fillMaxWidth().selectable(selected = draft.sort == sort, onClick = { onSort(sort) }, role = Role.RadioButton)
+                            .padding(vertical = ChaskiDimens.SpacingXs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = draft.sort == sort, onClick = null)
+                        Text(sort.label, Modifier.padding(start = ChaskiDimens.SpacingSm))
+                    }
+                }
             }
-            item(key = "diet") {
-                RadioGroup(
-                    options = dietOptions,
-                    selected = selectedDiet,
-                    onSelect = { selectedDiet = it },
-                    background = Color.White,
-                )
-            }
-
-            item(key = "cuisine-header") {
-                SectionHeader(title = "Cocina")
-            }
-            item(key = "cuisine") {
-                ChipGroup(
-                    options = cuisineOptions,
-                    selected = selectedCuisine,
-                    onSelect = { selectedCuisine = it },
-                )
-            }
-
-            item(key = "price-header") {
-                SectionHeader(title = "Rango de precio")
-            }
-            item(key = "price") {
-                ChipGroup(
-                    options = priceOptions,
-                    selected = selectedPrice,
-                    onSelect = { selectedPrice = it },
-                )
-            }
-
-            item(key = "fee-header") {
-                SectionHeader(title = "COSTO DE ENVÍO")
-            }
-            item(key = "fee") {
-                ChipGroup(
-                    options = feeOptions,
-                    selected = selectedFee,
-                    onSelect = { selectedFee = it },
-                )
-            }
+            Text("Solo se muestran productos disponibles en los locales que llegan a tu dirección.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+        Row(Modifier.padding(ChaskiDimens.ScreenPadding), horizontalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd)) {
+            ChaskiButton("Restablecer", onReset, Modifier.weight(1f), variant = ChaskiButtonVariant.Outlined)
+            ChaskiButton(if (resultCount == null) "Ver resultados" else "Ver $resultCount resultados", onApply, Modifier.weight(1f),
+                enabled = draft.applicable)
         }
     }
 }
 
 @Composable
-private fun SectionHeader(title: String) {
-    Column(modifier = Modifier.padding(horizontal = ChaskiDimens.ScreenPadding)) {
-        Text(
-            text = title,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.18.sp,
-            color = Color(0xFF010F07),
-            modifier = Modifier.padding(vertical = ChaskiDimens.SpacingMd),
-        )
-        HorizontalDivider(
-            thickness = 1.dp,
-            color = Color(0xFFD9D9D9),
-        )
-    }
+private fun SectionTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
 }
 
+@Preview(showBackground = true, widthDp = 360, heightDp = 800)
 @Composable
-private fun ClearAllPill(onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFFFEEDED))
-            .clickable(onClick = onClick)
-            .padding(
-                horizontal = ChaskiDimens.SpacingSm,
-                vertical = 4.dp,
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = "limpiar todo",
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Medium,
-            color = ChaskiTextMuted,
+private fun OfferFilterContentPreview() {
+    ChaskiTheme {
+        OfferFilterContent(
+            categories = listOf(OfferCategory("burgers", "Hamburguesas", 1), OfferCategory("drinks", "Bebidas", 2)),
+            draft = FilterDraft("burgers", "10", "30", OfferSort.PRICE_ASC), resultCount = 12,
+            onCategory = {}, onMin = {}, onMax = {}, onSort = {}, onReset = {}, onApply = {}, onBack = {},
         )
     }
 }
 
+@Preview(showBackground = true, widthDp = 360, heightDp = 800)
 @Composable
-private fun RadioGroup(
-    options: List<String>,
-    selected: String,
-    onSelect: (String) -> Unit,
-    background: Color = Color.Transparent,
-) {
-    Column(modifier = Modifier.fillMaxWidth().background(background)) {
-        options.forEach { option ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelect(option) }
-                    .padding(
-                        horizontal = ChaskiDimens.ScreenPadding,
-                        vertical = ChaskiDimens.SpacingMd,
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingXs),
-            ) {
-                Text(
-                    text = option,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.5.sp,
-                    color = ChaskiTextMuted,
-                    modifier = Modifier.weight(1f),
-                )
-                RadioDot(selected = option == selected)
-            }
-        }
-    }
-}
-
-@Composable
-private fun RadioDot(selected: Boolean) {
-    Box(
-        modifier = Modifier
-            .size(24.dp)
-            .clip(CircleShape)
-            .border(
-                width = 2.dp,
-                color = if (selected) ChaskiPrimary else Color(0xFFBDBDBD),
-                shape = CircleShape,
-            )
-            .padding(4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (selected) {
-            Box(
-                modifier = Modifier
-                    .size(9.dp)
-                    .clip(CircleShape)
-                    .background(ChaskiPrimary),
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ChipGroup(
-    options: List<String>,
-    selected: String?,
-    onSelect: (String) -> Unit,
-) {
-    FlowRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-                start = ChaskiDimens.ScreenPadding,
-                end = ChaskiDimens.ScreenPadding,
-                top = ChaskiDimens.SpacingSm,
-            ),
-        horizontalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingSm),
-        verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingSm),
-    ) {
-        options.forEach { option ->
-            FilterChip(
-                text = option,
-                selected = option == selected,
-                onClick = { onSelect(option) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun FilterChip(
-    text: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val bg = if (selected) Color(0xFFFEEDED) else Color(0xFFFBFBFB)
-    val border = if (selected) Color(0xFFF58585) else Color(0xFFE8E8E8)
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .border(1.5.dp, border, RoundedCornerShape(12.dp))
-            .background(bg)
-            .clickable(onClick = onClick)
-            .padding(
-                horizontal = ChaskiDimens.SpacingLg,
-                vertical = ChaskiDimens.SpacingSm,
-            ),
-    ) {
-        Text(
-            text = text,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.5.sp,
-            color = Color(0xFF353535),
-        )
+private fun OfferFilterInvalidRangePreview() {
+    ChaskiTheme {
+        OfferFilterContent(emptyList(), FilterDraft(null, "40", "30", OfferSort.DEFAULT), null, {}, {}, {}, {}, {}, {}, {})
     }
 }

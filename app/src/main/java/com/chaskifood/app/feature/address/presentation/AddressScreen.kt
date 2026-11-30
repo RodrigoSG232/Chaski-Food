@@ -519,7 +519,9 @@ private fun AddressDialogs(state: AddressUiState, onAction: (AddressAction) -> U
         AlertDialog(
             onDismissRequest = { onAction(AddressAction.CloseDialog) }, containerColor = ChaskiSurface,
             title = { Text(stringResource(R.string.address_discard_title)) },
-            text = { Text(stringResource(R.string.address_discard_body)) },
+            // D-D5: after an uncertain update we cannot promise that discarding reverts anything on the server.
+            text = { Text(stringResource(if (state.editor?.attempted == true) R.string.address_discard_uncertain_body
+                else R.string.address_discard_body)) },
             confirmButton = {
                 TextButton(onClick = {
                     onAction(AddressAction.Discard)
@@ -565,4 +567,18 @@ private fun BusyIndicator() {
         CircularProgressIndicator(Modifier.size(24.dp), color = ChaskiPrimary, strokeWidth = 2.dp)
         Text(stringResource(R.string.address_working))
     }
+}
+
+// EN02: AddressScreen ya es sin estado; se previsualiza con una libreta ficticia (sin Firebase ni ubicación real).
+@androidx.compose.ui.tooling.preview.Preview(name = "Direcciones — lista", showBackground = true, widthDp = 360)
+@Composable
+private fun AddressScreenPreview() = com.chaskifood.app.ui.theme.ChaskiTheme {
+    val home = com.chaskifood.app.feature.address.domain.model.Address("demo-casa", "Casa", "Av. Ficticia 123, Lima (ejemplo)",
+        AddressCoordinates(-12.05, -77.04), "Frente al parque de ejemplo", "", 0L, 0L)
+    val office = com.chaskifood.app.feature.address.domain.model.Address("demo-oficina", "Oficina", "Jr. Ejemplo 456, Lima (ejemplo)",
+        AddressCoordinates(-12.06, -77.03), "", "Tocar el timbre", 0L, 0L)
+    AddressScreen(
+        state = AddressUiState(source = AddressBookState.Ready(AddressBook("demo-uid", listOf(home, office), "demo-casa", "demo-casa"))),
+        onAction = {}, onSignIn = {},
+    )
 }

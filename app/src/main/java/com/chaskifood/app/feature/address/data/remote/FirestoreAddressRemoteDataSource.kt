@@ -101,18 +101,20 @@ class FirestoreAddressRemoteDataSource @Inject constructor(
         ownerUid: String,
         addressId: String,
         draft: AddressDraft,
+        operationId: String,
         checkSession: () -> Unit,
     ): Address {
         requireDocumentId(addressId)
+        requireDocumentId(operationId)
         val fields = AddressDocumentMapper.updateFields(draft)
         val user = user(ownerUid)
         val address = user.collection("addresses").document(addressId)
         val preference = user.collection("preferences").document("delivery")
-        val operationId = UUID.randomUUID().toString()
         read(ownerUid)
         checkSession()
         transact(preference, checkSession) { transaction, metadata ->
             checkSession()
+            if (alreadyApplied(transaction, user, operationId, "update", addressId)) return@transact
             val current = transaction.get(address)
             check(metadata.count > 0 && current.exists()) { "La dirección ya no existe." }
             AddressDocumentMapper.fromDocument(addressId, requireNotNull(current.data))
@@ -125,17 +127,18 @@ class FirestoreAddressRemoteDataSource @Inject constructor(
         return confirmedAddress(address)
     }
 
-    override suspend fun delete(ownerUid: String, addressId: String, replacementId: String?, checkSession: () -> Unit) {
+    override suspend fun delete(ownerUid: String, addressId: String, replacementId: String?, operationId: String, checkSession: () -> Unit) {
         requireDocumentId(addressId)
+        requireDocumentId(operationId)
         replacementId?.let(::requireDocumentId)
         val user = user(ownerUid)
         val address = user.collection("addresses").document(addressId)
         val preference = user.collection("preferences").document("delivery")
-        val operationId = UUID.randomUUID().toString()
         read(ownerUid)
         checkSession()
         transact(preference, checkSession) { transaction, metadata ->
             checkSession()
+            if (alreadyApplied(transaction, user, operationId, "delete", addressId)) return@transact
             val current = transaction.get(address)
             check(current.exists()) { "La dirección ya no existe." }
             val next = metadata.afterDelete(addressId, replacementId)
@@ -152,15 +155,16 @@ class FirestoreAddressRemoteDataSource @Inject constructor(
         checkSession()
     }
 
-    override suspend fun setDefault(ownerUid: String, addressId: String, checkSession: () -> Unit) {
+    override suspend fun setDefault(ownerUid: String, addressId: String, operationId: String, checkSession: () -> Unit) {
         requireDocumentId(addressId)
+        requireDocumentId(operationId)
         val user = user(ownerUid)
         val preference = user.collection("preferences").document("delivery")
-        val operationId = UUID.randomUUID().toString()
         read(ownerUid)
         checkSession()
         transact(preference, checkSession) { transaction, metadata ->
             checkSession()
+            if (alreadyApplied(transaction, user, operationId, "default", addressId)) return@transact
             val current = transaction.get(user.collection("addresses").document(addressId))
             check(metadata.count > 0 && current.exists()) { "La dirección ya no existe." }
             AddressDocumentMapper.fromDocument(addressId, requireNotNull(current.data))
@@ -209,6 +213,20 @@ class FirestoreAddressRemoteDataSource @Inject constructor(
         val snapshot = reference.get(Source.SERVER).await()
         check(!snapshot.metadata.hasPendingWrites()) { "La escritura aún no está confirmada." }
         return AddressDocumentMapper.fromDocument(snapshot.id, checkNotNull(snapshot.data) { "La dirección ya no existe." })
+    }
+
+    /**
+     * D-D5: a retry of an operation whose response was lost finds its own receipt (address_operations is create-only)
+     * and is treated as already applied. A receipt of another kind or address means the id was reused: rejected.
+     * Non-create receipts keep an empty payloadHash (rules); the client never reuses an id for a modified draft.
+     */
+    private fun alreadyApplied(transaction: Transaction, user: DocumentReference, operationId: String, kind: String, addressId: String): Boolean {
+        val receipt = transaction.get(user.collection("address_operations").document(operationId))
+        if (!receipt.exists()) return false
+        check(receipt.getString("kind") == kind && receipt.getString("addressId") == addressId) {
+            "La operación ya se utilizó con otros datos."
+        }
+        return true
     }
 
     private fun receipt(kind: String, addressId: String, hash: String = ""): Map<String, Any> = mapOf(

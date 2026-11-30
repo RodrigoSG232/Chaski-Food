@@ -654,3 +654,12 @@ private val OperatingHoursSaver = listSaver<List<DayOperatingHours>, Any>(
         DayOperatingHours(DayOfWeekEnum.valueOf(it[0] as String), it[1] as String, it[2] as String, it[3] as Boolean)
     } },
 )
+
+// EN02: editor de horarios con la semana por defecto (datos ficticios); StoreOperationsScreen requiere su ViewModel.
+@androidx.compose.ui.tooling.preview.Preview(name = "Horarios — editor", showBackground = true, widthDp = 360)
+@Composable
+private fun HoursEditorPreview() = com.chaskifood.app.ui.theme.ChaskiTheme {
+    androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
+        HoursEditor(editableHours = com.chaskifood.app.feature.business.domain.defaultWeeklyOperatingHours(), onChange = {}, onSave = {}, enabled = true, operationState = null)
+    }
+}

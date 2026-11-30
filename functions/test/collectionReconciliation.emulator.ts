@@ -45,7 +45,7 @@ const cash = (amountMinor: number) => ({ method: "CASH", amountMinor, currency: 
 /** Real E4 flow: assignment, verified pickup, arrival and completion declaring [declared]. */
 async function delivered(declared: number) {
   const id = createHash("sha256").update(`${prefix}-order-${++n}`).digest("hex");
-  const { paymentSimulation: _ignored, ...order } = hu23Order(id, buyer.uid);
+  const order = hu23Order(id, buyer.uid);
   await db.doc(`food_orders/${id}`).set({ ...order, paymentStatus: "PENDING", readyAt: Timestamp.fromMillis(Date.now() - 60_000) });
   assert.equal((await rider("rider-events", "POST", hu23Event(id, "ASSIGNMENT_ACCEPTED", 1))).status, 200);
   await db.doc(`food_orders/${id}`).update(hu23Verification());
@@ -214,7 +214,7 @@ test("E5.4a: only a verified Food admin may list or resolve; other roles and bad
 
 test("E5.4a: a failed delivery or an order still in flight is not reconcilable", async () => {
   const id = createHash("sha256").update(`${prefix}-inflight`).digest("hex");
-  const { paymentSimulation: _ignored, ...o } = hu23Order(id, buyer.uid);
+  const o = hu23Order(id, buyer.uid);
   await db.doc(`food_orders/${id}`).set({ ...o, paymentStatus: "PENDING", readyAt: Timestamp.fromMillis(Date.now() - 60_000) });
   assert.equal((await send(admin.token, resolvePath(id), resolve("FULLY_COLLECTED", 1300), "POST")).body.error, "REVIEW_NOT_ELIGIBLE");
   await db.doc(`food_orders/${id}`).update({ collectionReview: { status: "OPEN", expectedMinor: 1300, declaredMinor: 600, method: "CASH", currency: "PEN" } });

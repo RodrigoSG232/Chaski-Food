@@ -20,7 +20,12 @@ internal data class DeliveryQuoteResponse(
     val storeLocation: QuoteLocationResponse,
     val deliveryLocation: QuoteLocationResponse,
     val quoteId: String,
+    /** HU03: contacto del perfil normalizado por foodApi; obligatorio en el contrato vigente. */
+    val buyer: QuoteBuyerResponse,
 )
+
+@Serializable
+internal data class QuoteBuyerResponse(val displayName: String?, val phone: String?)
 
 @Serializable
 internal data class QuoteLocationResponse(val latitude: Double, val longitude: Double)

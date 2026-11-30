@@ -36,7 +36,6 @@ class HttpBuyerOrdersRepositoryTest {
     private fun repo(page: (String, String?) -> Response<BuyerOrdersResponse> = { _, _ -> Response.success(BuyerOrdersResponse(1, "ACTIVE", listOf(summary()), null)) },
         detail: (String) -> Response<BuyerOrderDetailEnvelope> = { Response.success(BuyerOrderDetailEnvelope(1, detail())) },
         cancel: (String) -> Response<BuyerOrderCancellationResponse> = { Response.success(BuyerOrderCancellationResponse(1, "CANCELLED", "CANCELLED")) },
-        payment: (String) -> Response<SimulatedPaymentResponse> = { Response.success(SimulatedPaymentResponse(1, "PAID", "PAID")) },
         tracking: (String) -> Response<BuyerTrackingResponse> = { error(503) }) =
         HttpBuyerOrdersRepository(object : BuyerOrdersApi {
             override suspend fun tracking(authorization: String, orderId: String): Response<BuyerTrackingResponse> {
@@ -47,9 +46,6 @@ class HttpBuyerOrdersRepositoryTest {
             }
             override suspend fun detail(authorization: String, orderId: String) = detail(orderId)
             override suspend fun cancel(authorization: String, orderId: String) = cancel(orderId)
-            override suspend fun simulatePayment(authorization: String, orderId: String) = payment(orderId)
-            override suspend fun confirmReceived(authorization:String,orderId:String) =
-                Response.success(ConfirmReceivedResponse(1,"COMPLETED","COMPLETED","PAID"))
         }, tokens, sessions)
     private fun <T> error(code: Int): Response<T> = Response.error(code, "{}".toResponseBody())
 
@@ -59,6 +55,22 @@ class HttpBuyerOrdersRepositoryTest {
             1_800_000_600_000, 1_800_000_000_000)
         val loaded = repo(tracking = { Response.success(body) }).tracking(session, id) as BuyerTrackingResult.Loaded
         assertEquals(-12.1, loaded.tracking.position!!.latitude, 0.0)
+        // HU23 D-A2: older backends omit the points (null); a new backend sends the order's fixed store and destination.
+        assertNull(loaded.tracking.storeLocation); assertNull(loaded.tracking.destinationLocation)
+        val withPoints = repo(tracking = { Response.success(body.copy(storeLocation = BuyerMapPointResponse(-12.05, -77.03),
+            destinationLocation = BuyerMapPointResponse(-12.09, -77.05))) }).tracking(session, id) as BuyerTrackingResult.Loaded
+        assertEquals(BuyerMapPoint(-12.05, -77.03), withPoints.tracking.storeLocation)
+        assertEquals(BuyerMapPoint(-12.09, -77.05), withPoints.tracking.destinationLocation)
+        assertEquals(BuyerTrackingResult.Unavailable, repo(tracking = { Response.success(body.copy(
+            storeLocation = BuyerMapPointResponse(120.0, 0.0))) }).tracking(session, id))
+        // HU23: payment summary mapped from authoritative fields; an unknown method or currency is a neutral null.
+        val paid = repo(tracking = { Response.success(body.copy(payment = BuyerTrackingPaymentResponse("CASH_ON_DELIVERY", "PAID", 4680,
+            "PEN", "RIDER", null, BuyerPaymentExcessResponse(300, "PENDING_REFUND")))) }).tracking(session, id) as BuyerTrackingResult.Loaded
+        assertEquals(BuyerTrackingPayment(OrderPaymentMethod.CASH_ON_DELIVERY, OrderPaymentStatus.PAID, 4680, BuyerPaymentSource.RIDER,
+            false, false, BuyerPaymentExcess(300, BuyerExcessStatus.PENDING_REFUND)), paid.tracking.payment)
+        val unknown = repo(tracking = { Response.success(body.copy(payment = BuyerTrackingPaymentResponse("CARD", "PAID", 4680, "PEN"))) })
+            .tracking(session, id) as BuyerTrackingResult.Loaded
+        assertNull(unknown.tracking.payment)
         for (invalid in listOf(body.copy(orderId = "d".repeat(64)), body.copy(contractVersion = 2),
             body.copy(status = "READY_FOR_PICKUP", stage = "ACCEPTED"), body.copy(assigned = false),
             body.copy(position = body.position!!.copy(latitude = 91.0))))
@@ -80,14 +92,6 @@ class HttpBuyerOrdersRepositoryTest {
             Response.success(BuyerOrderCancellationResponse(1, "CANCELLED", "PREPARING")) }).cancel(session, id))
     }
 
-    @Test fun simulatedPaymentMapsSuccessAndConflicts() = runTest {
-        assertEquals(SimulatedPaymentResult.Paid, repo().simulatePayment(session, id))
-        assertEquals(SimulatedPaymentResult.NotAllowed,
-            repo(payment = { error(409) }).simulatePayment(session, id))
-        assertEquals(SimulatedPaymentResult.Unavailable,
-            repo(payment = { Response.success(SimulatedPaymentResponse(1, "PAID", "PENDING")) })
-                .simulatePayment(session, id))
-    }
 
     @Test fun mapsPagesAndDetailWithExactAmountsAndHistory() = runTest {
         val loaded = repo().page(session, BuyerOrderPhase.ACTIVE) as BuyerOrdersResult.Loaded

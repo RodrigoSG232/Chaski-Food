@@ -49,8 +49,8 @@ class CollectionReviewsMappingTest {
         assertEquals("Pago registrado contra entrega", buyerPaymentText("COMPLETED", OrderPaymentStatus.PAID, BuyerPaymentSource.RIDER))
         assertEquals("Pago en revisión", buyerPaymentText("COMPLETED", OrderPaymentStatus.PENDING, inReview = true))
         assertEquals("Pago incompleto · saldo pendiente", buyerPaymentText("COMPLETED", OrderPaymentStatus.PENDING, incomplete = true))
-        // Historical simulated payment and older orders keep their texts.
-        assertEquals("Efectivo registrado · simulación", buyerPaymentText("COMPLETED", OrderPaymentStatus.PAID, BuyerPaymentSource.SIMULATED))
+        // A paid order without a known source is shown neutrally (no simulation text any more).
+        assertEquals("Pago registrado", buyerPaymentText("COMPLETED", OrderPaymentStatus.PAID))
         assertEquals("Efectivo pendiente hasta la entrega", buyerPaymentText("IN_DELIVERY", OrderPaymentStatus.PENDING))
         assertEquals("Excedente de S/ 3.00 pendiente de devolución", buyerExcessText(BuyerPaymentExcess(300, BuyerExcessStatus.PENDING_REFUND)))
         assertEquals("Excedente de S/ 3.00 devuelto", buyerExcessText(BuyerPaymentExcess(300, BuyerExcessStatus.REFUNDED)))

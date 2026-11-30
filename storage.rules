@@ -31,6 +31,13 @@ service firebase.storage {
       allow delete: if approvedOwner(businessId);
     }
 
+    // HU26 (option B, server upload): incident evidence is written ONLY by foodApi with the Admin SDK (which bypasses
+    // these rules) and read only by the admin through foodApi. Clients can neither create, overwrite, delete, read nor
+    // list anything under incident_evidence/ (no Firestore lookups needed here anymore).
+    match /incident_evidence/{allPaths=**} {
+      allow read, write: if false;
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

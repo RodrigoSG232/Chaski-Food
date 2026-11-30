@@ -42,6 +42,11 @@ class CommercialOperationsTest {
             revisions += target; return Response.success(CommercialRevision(5))
         }
         override suspend fun facts(authorization: String) = factsResponse
+        val suspensions = mutableListOf<BusinessSuspensionRequest>()
+        var suspend: suspend (BusinessSuspensionRequest) -> Response<BusinessSuspensionResponse> = { Response.success(BusinessSuspensionResponse("SUSPENDED", 3)) }
+        override suspend fun suspendBusiness(authorization: String, request: BusinessSuspensionRequest): Response<BusinessSuspensionResponse> {
+            assertEquals("Bearer fixture-token", authorization); suspensions += request; return suspend(request)
+        }
     }
     private val api = Api(); private val sessions = Sessions(); private val store = Store()
     private fun gateway() = CommercialOperations(api, sessions, store, json)
@@ -50,6 +55,26 @@ class CommercialOperationsTest {
     private suspend fun failure(block: suspend () -> Unit): CommercialFailure {
         try { block(); fail("Se esperaba error") } catch (error: CommercialFailure) { return error }
         throw AssertionError()
+    }
+    // D-C9: an uncertain suspension is retried with the SAME operationId (the server replays its receipt).
+    @Test fun `suspension incierta se reintenta con el mismo operationId y la definitiva lo renueva`() = runBlocking {
+        val gateway = gateway()
+        api.suspend = { throw IOException("respuesta perdida") }
+        assertTrue(failure { gateway.suspendBusiness("business", " Motivo ") }.uncertain)
+        api.suspend = { Response.success(BusinessSuspensionResponse("SUSPENDED", 3)) }
+        assertEquals(3, gateway.suspendBusiness("business", "Motivo").inactivatedStores)
+        assertEquals(api.suspensions[0].operationId, api.suspensions[1].operationId); assertEquals("Motivo", api.suspensions[1].reason)
+        gateway.suspendBusiness("business", "Motivo")
+        assertNotEquals(api.suspensions[1].operationId, api.suspensions[2].operationId)
+    }
+    @Test fun `suspension rechazada con un codigo definitivo no conserva el operationId`() = runBlocking {
+        val gateway = gateway()
+        api.suspend = { error(409, "BUSINESS_STATE_CHANGED") }
+        val rejected = failure { gateway.suspendBusiness("business", "Motivo") }
+        assertFalse(rejected.uncertain); assertEquals("BUSINESS_STATE_CHANGED", rejected.code)
+        api.suspend = { Response.success(BusinessSuspensionResponse("SUSPENDED", 0)) }
+        gateway.suspendBusiness("business", "Motivo")
+        assertNotEquals(api.suspensions[0].operationId, api.suspensions[1].operationId)
     }
     @Test fun `exito limpia intento y usa revision del destinatario`() = runBlocking {
         gateway().execute(mutation, "a"); assertTrue(store.records.isEmpty()); assertEquals(5L, api.commands.single().expectedRevision)

@@ -1,6 +1,6 @@
 # Plan de pruebas conjuntas E6 (Food ↔ Rider)
 
-> Se ejecuta **solo en E6**, con Food y Rider conectados, después del GO de [PREPARACION_E6 §10](PREPARACION_E6.md). **No se ha ejecutado.**
+> Se ejecuta **solo en E6**, con Food y Rider conectados, después del GO de [PREPARACION_E6 §10](PREPARACION_E6.md). **Estado (27-11-2026): el flujo principal se ejecutó con éxito en el piloto `pilot:burger-este` (pedido `32281a64…aea7e`). Siguen pendientes los casos excepcionales: PIN incorrecto o bloqueo, desbloqueo, liberación, entrega fallida, discrepancia de cobro y tracking.**
 
 ## Prerrequisitos
 - GO completo.

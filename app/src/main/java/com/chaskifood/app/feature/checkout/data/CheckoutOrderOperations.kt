@@ -16,6 +16,7 @@ import kotlinx.coroutines.sync.Mutex
 internal class CheckoutOrderOperations @Inject constructor(
     private val store: CheckoutIntentStore, private val sessions: CartSessionSource,
     private val http: HttpOrderReader, private val access: CheckoutPurchaseGuard,
+    private val reconciliation: com.chaskifood.app.feature.checkout.data.sync.CheckoutReconciliationScheduler,
 ) {
     private val locks = ConcurrentHashMap<String, Mutex>()
     private suspend fun locked(session: CartSession, action: suspend () -> CheckoutConfirmation): CheckoutConfirmation {
@@ -51,7 +52,13 @@ internal class CheckoutOrderOperations @Inject constructor(
         if (found.stored.result is OrderAttemptResult.RejectedFinal) return@locked map(found)
         exchange(session, found.stored, send)
     }
-    private suspend fun exchange(session: CartSession, stored: LocalOrderIntent, send: Boolean): CheckoutConfirmation {
+    private suspend fun exchange(session: CartSession, stored: LocalOrderIntent, send: Boolean): CheckoutConfirmation =
+        exchangeOnce(session, stored, send).also { result ->
+            // HU31: an uncertain outcome is recovered in the background with the read-only endpoint (never a new POST).
+            if (result is CheckoutConfirmation.Pending || result is CheckoutConfirmation.Conflict) reconciliation.schedule()
+        }
+
+    private suspend fun exchangeOnce(session: CartSession, stored: LocalOrderIntent, send: Boolean): CheckoutConfirmation {
         if (!sessions.isCurrent(session)) return CheckoutConfirmation.SessionChanged
         if (!access.allows(session.uid!!, send)) return CheckoutConfirmation.PurchaseForbidden
         val original = if (send) {

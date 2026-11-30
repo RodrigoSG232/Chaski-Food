@@ -8,6 +8,8 @@ import { OpenRouteServiceReader } from "./delivery/openRouteServiceReader";
 import { RouteReader } from "./delivery/routeReader";
 import { parseRiderActivation, RIDER_INVOKER } from "./integration/riderActivation";
 import { googleIdTokenVerifier } from "./integration/riderCaller";
+import { deliveryChatEnabled } from "./orders/deliveryChatPolicy";
+import { incidentEvidenceEnabled } from "./orders/incidentUploadPolicy";
 import { initializeRuntimeApp, resolveRuntimeEnvironment, routeSourceForRuntime, RuntimeConfigurationError } from "./runtimeEnvironment";
 
 const heigitKey = defineSecret("HEIGIT_API_KEY");
@@ -23,6 +25,8 @@ export const foodApi = onRequest({ region: "southamerica-west1", timeoutSeconds:
     routeFixture: process.env.CHASKI_ROUTE_FIXTURE,
     routeReader,
     riderActivation: () => parseRiderActivation(process.env.CHASKI_RIDER_ACTIVATION),
+    deliveryChat: () => deliveryChatEnabled(process.env.CHASKI_DELIVERY_CHAT),
+    incidentEvidence: () => incidentEvidenceEnabled(process.env.CHASKI_INCIDENT_EVIDENCE),
   }));
 
 /** Server-to-server HU22 API. The deploy sets the service invoker binding to exactly RIDER_INVOKER (G7-A). */
@@ -35,6 +39,7 @@ export const riderApi = onRequest({region:"southamerica-west1",timeoutSeconds:15
       return app;
     },
     activation:()=>parseRiderActivation(process.env.CHASKI_RIDER_ACTIVATION),
+    deliveryChat:()=>deliveryChatEnabled(process.env.CHASKI_DELIVERY_CHAT),
     callerVerifier:riderCallerVerifier,
   }));
 

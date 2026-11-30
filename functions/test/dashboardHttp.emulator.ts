@@ -102,3 +102,37 @@ test("E5.4a: reconciled orders count once by subtotal; NOT_FULLY_COLLECTED and e
   await db.doc(`food_orders/${short}`).update({"collectionReview.resolution.outcome":"FULLY_COLLECTED"}); // PENDING but "fully": corrupt
   assert.equal((await http(owner.token,route)).status,503);
 });
+
+test("D-C1: the three v2 views keep the v1 authorization and filters and never expose buyer data",async()=>{
+  const owner=await actor(),manager=await actor(),buyer=await actor();
+  const own=`${owner.uid}-v2-own`,other=`${owner.uid}-v2-other`;
+  await db.doc(`business_requests/${owner.uid}`).set({ownerUid:owner.uid,status:"APPROVED",businessName:"Ficticio"});
+  await db.doc(`stores/${own}`).set({businessId:owner.uid,name:"Local A"});
+  await db.doc(`stores/${other}`).set({businessId:owner.uid,name:"Local B"});
+  await db.doc(`categories/${owner.uid}-cat`).set({businessId:owner.uid,name:"Hamburguesas"});
+  await prepare(owner);await prepare(manager);await prepare(buyer);
+  await access.execute(owner,{action:"ASSIGN",operationId:`assign-${++sequence}`,businessId:owner.uid,
+    email:manager.email,expectedRevision:1,storeIds:[own],fullName:"Responsable",phone:"000"});
+  const items=[{productId:"burger",categoryId:`${owner.uid}-cat`,name:"Burger",quantity:2,unitPriceMinor:1200,lineTotalMinor:2400}];
+  for(const [id,store] of [[`${prefix}-v2-a`,own],[`${prefix}-v2-b`,other]] as const){
+    await order(owner.uid,store,id,true);await db.doc(`food_orders/${id}`).update({items});
+  }
+  const route=(view:string)=>`/commercial/dashboard?businessId=${owner.uid}&days=7&view=${view}`;
+  const sales=await http(owner.token,route("sales"));
+  assert.equal(sales.status,200);assert.equal(sales.body.contractVersion,2);
+  assert.deepEqual([sales.body.salesMinor,sales.body.salesOrders,sales.body.averageTicketMinor],[4800,2,2400]);
+  const ops=await http(owner.token,route("operations"));
+  assert.equal(ops.status,200);assert.equal(ops.body.decisions.accepted,2);assert.equal(ops.body.pickupWait.measured,0);
+  const products=await http(owner.token,route("products"));
+  assert.equal(products.status,200);
+  assert.deepEqual(products.body.byCategory,[{categoryId:`${owner.uid}-cat`,name:"Hamburguesas",units:4,amountMinor:4800}]);
+  const scoped=await http(manager.token,route("products"));
+  assert.equal(scoped.status,200);assert.equal(scoped.body.salesMinor,2400);
+  for(const view of ["sales","operations","products"]){
+    assert.equal(JSON.stringify((await http(owner.token,route(view))).body).includes("PRIVATE"),false);
+    assert.equal((await http(manager.token,`${route(view)}&storeId=${other}`)).status,403);
+    assert.equal((await http(buyer.token,route(view))).status,403);
+    assert.equal((await http(admin.token,route(view))).status,403);
+  }
+  assert.equal((await http(owner.token,route("everything"))).status,400);
+});

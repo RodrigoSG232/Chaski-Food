@@ -12,6 +12,7 @@ import { consentHash, logisticsContextHash, requestHash, recordedOrderAttempt } 
 import { OrderHttpError } from "./orderRequest";
 import { effectivePriceMinor, inconsistent, optionalStorePhone, OrderRejected, trustedText, withinStoreHours } from "./orderValidation";
 import { orderDocument, receiptFromDocument } from "./orderSnapshot";
+import { buyerContactFromProfile } from "./buyerContact";
 import { createHash } from "node:crypto";
 
 export type OrderResponse={status:number;body:Record<string,unknown>};
@@ -64,6 +65,7 @@ export class OrderService {
         if(haversineKm(origin,destination)>store.deliveryRadiusKm)throw new OrderRejected("OUTSIDE_COVERAGE","OUTSIDE_COVERAGE",422);
         const quoteData=(await tx.get(this.db.doc(`delivery_quotes/${expected.deliveryQuote.quoteId}`))).data();
         const profile=(await tx.get(this.db.doc(`users/${uid}`))).data();
+        const contact=buyerContactFromProfile(profile); // HU03: teléfono del perfil, sin respaldo a Auth.
         const items:OrderItem[]=[],categories=new Map<string,Record<string,any>>();
         for(const line of expected.items) {
           const product=(await tx.get(this.db.doc(`products/${line.productId}`))).data();
@@ -81,7 +83,8 @@ export class OrderService {
           const config=(await tx.get(this.db.doc(`store_product_configs/${expected.storeId}_${line.productId}`))).data();
           if(!config)throw new OrderRejected("REVIEW_REQUIRED","PRODUCT_UNAVAILABLE");
           if(config.businessId!==businessId || config.storeId!==expected.storeId || config.productId!==line.productId ||
-            !(config.updatedAt instanceof Timestamp) || typeof config.updatedBy!=="string" || !config.updatedBy.trim() ||
+            !(config.updatedAt instanceof Timestamp) || // N1: updatedBy ya no se publica; si un documento antiguo lo conserva, debe seguir siendo válido.
+            (config.updatedBy!==undefined && (typeof config.updatedBy!=="string" || !config.updatedBy.trim())) ||
             !["AVAILABLE","OUT_OF_STOCK"].includes(config.availability))return inconsistent();
           if(config.availability!=="AVAILABLE")throw new OrderRejected("REVIEW_REQUIRED","OUT_OF_STOCK");
           items.push({productId:line.productId,categoryId:product.categoryId,name:trustedText(product.name),quantity:line.quantity,unitPriceMinor:effectivePriceMinor(config.price)});
@@ -97,8 +100,8 @@ export class OrderService {
         const amounts=orderAmounts(items,quote.deliveryFeeMinor,expected.amounts.tipMinor);
         if(amounts.subtotalMinor<MINIMUM_ORDER_SUBTOTAL_MINOR)throw new OrderRejected("MINIMUM_NOT_MET","MINIMUM_NOT_MET",409);
         const actual:AcceptedPurchase=parseAcceptedPurchase({ownerUid:uid,businessId,storeId:expected.storeId,businessName:trustedText(business!.businessName),
-          storeName:trustedText(store.name),storePhone:optionalStorePhone(store.phone),buyerName:trustedText(profile?.displayName || user.displayName),
-          buyerPhone:user.phoneNumber??null,pickup:{addressText:trustedText(store.address),location:origin,reference:null,instructions:null},
+          storeName:trustedText(store.name),storePhone:optionalStorePhone(store.phone),buyerName:trustedText(contact.displayName ?? user.displayName),
+          buyerPhone:contact.phone,pickup:{addressText:trustedText(store.address),location:origin,reference:null,instructions:null},
           delivery:{addressId:expected.delivery.addressId,label:address.label,destination:{addressText:address.addressText,location:destination,
             reference:address.reference,instructions:address.instructions}},items,amounts,
           currency:"PEN",paymentMethod:"CASH_ON_DELIVERY",deliveryQuote:{quoteId:quote.quoteId,distanceMeters:quote.distanceMeters,

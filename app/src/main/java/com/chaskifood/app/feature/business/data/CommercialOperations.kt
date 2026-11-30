@@ -38,6 +38,10 @@ class CommercialFailure(val code: String, val uncertain: Boolean = false) : Exce
     "PENDING_OPERATION" -> "Hay una operación anterior sin confirmar. Reintenta sus mismos datos antes de iniciar otra."
     "EMAIL_VERIFICATION_REQUIRED" -> "Verifica tu correo para acceder a los locales asignados."
     "FORBIDDEN" -> "No tienes permisos para realizar esta operación."
+    "STORE_ORDERS_NEED_MANAGER" -> "El local tiene pedidos que necesitan atención y nadie más puede atenderlos. Asigna otro responsable verificado o resuelve esos pedidos antes de retirarlo."
+    "TOO_MANY_ACTIVE_STORES" -> "El negocio tiene demasiados locales activos para suspenderlos en una sola operación. No se aplicó ningún cambio."
+    "BUSINESS_STATE_CHANGED" -> "El estado del negocio cambió. Actualiza la lista antes de continuar."
+    "OPERATION_ID_REUSED" -> "La operación anterior tenía otros datos. Actualiza y vuelve a intentarlo."
     else -> if (uncertain) "No se pudo confirmar el resultado. Conservamos el intento; reintenta los mismos datos." else "No se pudo completar la operación comercial ($code)."
 })
 
@@ -69,7 +73,8 @@ class CommercialOperations @Inject constructor(
                 if (revision < 0 || (previous != null && previous < 0)) throw CommercialFailure("INVALID_RESPONSE")
                 CommercialAttempt(session.uid, session.email, mutation, CommercialCommand(mutation.action,
                     UUID.randomUUID().toString(), revision, mutation.businessId, mutation.email, mutation.storeIds,
-                    mutation.fullName, mutation.phone, mutation.business, mutation.previousEmail, previous)).also(attempts::save)
+                    mutation.fullName, mutation.phone, mutation.business, mutation.previousEmail, previous,
+                    mutation.urgent, mutation.reason)).also(attempts::save)
             }
             try {
                 val token = sessions.token(session)
@@ -87,6 +92,30 @@ class CommercialOperations @Inject constructor(
                 }
                 throw failure
             } catch (_: Exception) { throw CommercialFailure("RESULT_UNCERTAIN", true) }
+        }
+    }
+    /**
+     * D-C9: one operationId per (business, reason) until a definitive answer arrives, so retrying after an uncertain
+     * result replays the server receipt instead of suspending twice. Lives only in memory (the admin repeats in-session).
+     */
+    private val suspensionOperations = mutableMapOf<Pair<String, String>, String>()
+    suspend fun suspendBusiness(businessId: String, reason: String): BusinessSuspensionResponse = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val session = sessions.capture()
+            val key = businessId to reason.trim()
+            val operationId = suspensionOperations.getOrPut(key) { UUID.randomUUID().toString() }
+            try {
+                val response = withTimeoutOrNull(12_000) {
+                    api.suspendBusiness("Bearer ${sessions.token(session)}", BusinessSuspensionRequest(operationId, businessId, reason.trim()))
+                } ?: throw CommercialFailure("RESULT_UNCERTAIN", true)
+                if (!sessions.isCurrent(session)) throw CommercialFailure("SESSION_CHANGED", true)
+                val result = value(response)
+                if (result.outcome != "SUSPENDED" || result.inactivatedStores < 0) throw CommercialFailure("INVALID_RESPONSE", true)
+                suspensionOperations.remove(key)
+                result
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: CommercialFailure) { if (!failure.uncertain) suspensionOperations.remove(key); throw failure }
+            catch (_: Exception) { throw CommercialFailure("RESULT_UNCERTAIN", true) }
         }
     }
     suspend fun ensureBinding(expectedUid: String) {

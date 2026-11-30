@@ -10,8 +10,11 @@ const row=(id:string,storeId:string,createdAt:string,more:Record<string,unknown>
 
 test("dashboard query accepts only bounded days and valid identifiers",()=>{
   assert.deepEqual(parseDashboardQuery({businessId:"business",days:"30",storeId:"store"}),
-    {businessId:"business",days:30,storeId:"store"});
-  for(const bad of [{days:"31"},{days:["7"]},{storeId:"../secret"},{extra:"x"},{businessId:"../secret"}])
+    {businessId:"business",days:30,storeId:"store",view:null});
+  // D-C1: the three v2 dashboards are selected by view; any other value is rejected.
+  for(const view of ["sales","operations","products"])
+    assert.equal(parseDashboardQuery({businessId:"business",days:"7",view}).view,view);
+  for(const bad of [{days:"31"},{days:["7"]},{storeId:"../secret"},{extra:"x"},{businessId:"../secret"},{view:"all"},{view:["sales"]}])
     assert.throws(()=>parseDashboardQuery({businessId:"business",days:"7",...bad}));
 });
 
@@ -49,12 +52,14 @@ test("authorized malformed or overflowing amounts fail instead of showing partia
     ...completed({subtotalMinor:1})]}));
 });
 
-test("la entrega simulada suma ventas solo después de registrar efectivo",()=>{
+test("una entrega de Rider suma ventas solo después de registrar efectivo; la antigua simulación ya no cuenta",()=>{
   const base={businessId:"business",storeIds:["store"],dates:["2026-11-08"],created:[]};
   const completed=[row("cash","store","2026-11-08T12:00:00Z",{
     completedAt:date("2026-11-08T13:00:00Z"),status:"COMPLETED",paymentStatus:"PAID",
-    fulfillmentSimulation:{outcome:"SUCCESS"},subtotalMinor:1800})];
+    riderIntegration:{deliveryOutcome:"SUCCESS"},subtotalMinor:1800})];
   assert.equal(aggregateDashboard({...base,completed}).salesMinor,1800);
+  assert.throws(()=>aggregateDashboard({...base,completed:[{...completed[0],
+    data:{...completed[0].data,riderIntegration:undefined,fulfillmentSimulation:{outcome:"SUCCESS"}}}]}));
   assert.throws(()=>aggregateDashboard({...base,completed:[{...completed[0],
     data:{...completed[0].data,paymentStatus:"PENDING"}}]}));
 });

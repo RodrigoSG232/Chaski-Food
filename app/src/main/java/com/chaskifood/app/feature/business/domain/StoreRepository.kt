@@ -10,6 +10,11 @@ interface StoreRepository {
     fun getManagersByBusiness(businessId: String): Flow<ApiResult<List<StoreManager>>>
     suspend fun assignManager(manager: StoreManager): ApiResult<StoreManager>
     suspend fun revokeManager(businessId: String, email: String): ApiResult<Unit>
+    /**
+     * D-C10: security revocation. Never blocked by waiting orders; returns how many orders still need the store's
+     * attention (0..100, where 100 means "100 or more") so the owner can assign someone else.
+     */
+    suspend fun revokeManagerUrgently(businessId: String, email: String, reason: String): ApiResult<Int>
     fun getStoresForManager(managerEmailOrUid: String): Flow<ApiResult<List<BusinessStore>>>
     suspend fun updateOperationalStatus(storeId: String, status: OperationalStatus, pauseReason: String? = null): ApiResult<Unit>
     suspend fun updateOperatingHours(storeId: String, hours: List<DayOperatingHours>): ApiResult<Unit>

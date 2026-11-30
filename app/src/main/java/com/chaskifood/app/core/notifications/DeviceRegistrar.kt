@@ -14,7 +14,9 @@ internal enum class RegistrationOutcome { REGISTERED, NOT_ELIGIBLE, SESSION_CHAN
  * Every suspension is followed by a session check; register and unregister never overlap, and once a session
  * starts signing out no late registration can bind it again. Tokens are never logged. */
 internal class DeviceRegistrar(private val api: DeviceApi, private val sessions: CartSessionSource, private val tokens: BuyerTokenSource,
-    private val installationId: String, private val nextBindingVersion: suspend () -> Long, private val pushToken: suspend () -> String) {
+    private val installationId: String, private val nextBindingVersion: suspend () -> Long, private val pushToken: suspend () -> String,
+    /** D-D3: runs inside the registration lock before reading the push token; false = cannot register yet. */
+    private val beforeRegistration: suspend () -> Boolean = { true }) {
     private val gate = Mutex()
     @Volatile private var signingOut: CartSession? = null
     private fun current(session: CartSession) = session != signingOut && sessions.isCurrent(session)
@@ -24,6 +26,8 @@ internal class DeviceRegistrar(private val api: DeviceApi, private val sessions:
         try {
             withTimeoutOrNull(10_000) {
                 if (!current(session)) return@withTimeoutOrNull RegistrationOutcome.SESSION_CHANGED
+                // A pending revocation of the previous account's token completes BEFORE this session reads its token.
+                if (!beforeRegistration()) return@withTimeoutOrNull RegistrationOutcome.FAILED
                 val token = pushToken()
                 if (!current(session)) return@withTimeoutOrNull RegistrationOutcome.SESSION_CHANGED
                 val version = nextBindingVersion()
@@ -37,6 +41,16 @@ internal class DeviceRegistrar(private val api: DeviceApi, private val sessions:
                 }
             } ?: RegistrationOutcome.FAILED
         } catch (e: CancellationException) { throw e } catch (_: Exception) { RegistrationOutcome.FAILED }
+    }
+
+    /**
+     * D-D3: completes a pending FCM token revocation under the same lock as [register], so it can never run after a new
+     * session already read its token. Returns null when nothing was pending.
+     */
+    suspend fun revokeIfPending(isPending: () -> Boolean, revoke: suspend () -> Unit, clear: () -> Unit): Boolean? = gate.withLock {
+        if (!isPending()) return@withLock null
+        try { withTimeoutOrNull(10_000) { revoke(); clear(); true } ?: false }
+        catch (e: CancellationException) { throw e } catch (_: Exception) { false }
     }
 
     /** Best effort: an offline failure never blocks logout; a later binding of this installation supersedes it. */

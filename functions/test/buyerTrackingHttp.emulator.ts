@@ -76,8 +76,15 @@ test("acceptance, pickup, GPS/ETA, temporary loss and valid delivery through rea
   assert.equal((await event(hu23Event(id, "COMPLETED_SUCCESSFULLY", 2))).status, 409);
   assert.equal((await event(hu23Event(id, "PICKED_UP", 2))).status, 409); // E2: no store verification yet
   await db.doc("food_orders/" + id).update(hu23Verification());
-  assert.equal((await event(hu23Event(id, "PICKED_UP", 2))).status, 200);
+  assert.equal((await db.doc("food_orders/" + id).get()).get("pickedUpAt"), undefined); // PIN verified is not a pickup
+  const pickedUp = hu23Event(id, "PICKED_UP", 2);
+  assert.equal((await event(pickedUp)).status, 200);
   assert.equal((await db.doc("order_events/" + buyerNoticeEventId(id,"ORDER_PICKED_UP",2)).get()).get("buyerUid"),uid);
+  // D-C3: the physical pickup time is recorded once by PICKED_UP (not by the PIN verification) and survives retries.
+  const pickedUpAt = (await db.doc("food_orders/" + id).get()).get("pickedUpAt");
+  assert.ok(pickedUpAt instanceof Timestamp);
+  assert.equal((await event(pickedUp)).status, 200); // identical retry
+  assert.equal((await db.doc("food_orders/" + id).get()).get("pickedUpAt").toMillis(), pickedUpAt.toMillis());
   assert.equal((await read(id)).body.position, null);
   const sample = hu23Sample(1);
   assert.equal((await gps(id, sample)).status, 200);
@@ -87,13 +94,22 @@ test("acceptance, pickup, GPS/ETA, temporary loss and valid delivery through rea
   for (const secret of ["pickupCode", "riderId", "phone", "assignment", "buyerUid"])
     assert.equal(secret in current.body, false, secret);
   assert.deepEqual((await read(id)).body.position, current.body.position);
-  assert.equal((await event(hu23Event(id, "ARRIVED_AT_CUSTOMER", 3))).status, 200);
+  const arrived = hu23Event(id, "ARRIVED_AT_CUSTOMER", 3);
+  assert.equal((await event(arrived)).status, 200);
+  assert.equal((await event(arrived)).status, 200); // idempotent retry of the same body
   assert.deepEqual((await read(id)).body.position, current.body.position);
+  // HU24 D-A3: exactly one arrival notice for the buyer (deterministic id); ARRIVED_AT_MERCHANT never notifies.
+  assert.equal((await db.doc("order_events/" + buyerNoticeEventId(id,"RIDER_ARRIVED",3)).get()).get("buyerUid"),uid);
+  assert.equal((await db.collection("order_events").where("orderId","==",id).where("type","==","RIDER_ARRIVED").get()).size, 1);
+  assert.deepEqual(current.body.storeLocation, { latitude: -12.1, longitude: -77.1 });
+  assert.deepEqual(current.body.destinationLocation, { latitude: -12.11, longitude: -77.11 });
+  assert.deepEqual(current.body.payment, { method: "CASH_ON_DELIVERY", status: "PENDING", totalMinor: 1300, currency: "PEN", source: null, review: null, excess: null });
   const delivered = hu23Event(id, "COMPLETED_SUCCESSFULLY", 4);
   assert.equal((await event(delivered)).status, 200); assert.equal((await event(delivered)).status, 200);
   assert.equal((await db.doc("order_events/" + buyerNoticeEventId(id,"ORDER_DELIVERED",4)).get()).get("buyerUid"),uid);
   const done = await read(id);
   assert.equal(done.body.status, "COMPLETED"); assert.equal(done.body.deliveryOutcome, "SUCCESS");
+  assert.equal(done.body.payment.status, "PAID"); assert.equal(done.body.payment.source, "RIDER");
   assert.equal(done.body.position, null); assert.equal(done.body.estimatedArrivalAtEpochMillis, null);
   assert.equal((await gps(id, hu23Sample(2))).status, 409);
   assert.equal((await db.doc("food_orders/" + id).collection("status_history").get()).size, 5);

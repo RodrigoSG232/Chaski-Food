@@ -58,7 +58,7 @@ data class BuyerOrderRejection(val reason: StoreOrderRejectionReason?, val expla
     }
 }
 
-enum class BuyerPaymentSource { RIDER, SIMULATED }
+enum class BuyerPaymentSource { RIDER }
 enum class BuyerExcessStatus { PENDING_REFUND, REFUNDED }
 /** E5.4a: the buyer's own overpayment, in céntimos, and whether it was refunded. Never actors or evidence. */
 data class BuyerPaymentExcess(val amountMinor: Long, val status: BuyerExcessStatus) { init { require(amountMinor > 0) } }
@@ -72,7 +72,7 @@ class BuyerOrderDetail(
     val rejection: BuyerOrderRejection? = null,
     /** HU20: minutos sumados mediante ampliaciones; 0 si no hubo o si el pedido es anterior a esta regla. */
     val preparationExtendedMinutes: Int = 0,
-    /** E4: quién registró el pago (Rider o la simulación histórica) y si el cobro está en revisión. */
+    /** E4: quién registró el pago (Rider) y si el cobro está en revisión. */
     val paymentSource: BuyerPaymentSource? = null,
     val paymentInReview: Boolean = false,
     /** E5.4a: review resolved as NOT_FULLY_COLLECTED (payment still PENDING). */
@@ -131,23 +131,6 @@ sealed interface BuyerOrderCancellationResult {
     data object Unavailable : BuyerOrderCancellationResult
 }
 
-sealed interface SimulatedPaymentResult {
-    data object Paid : SimulatedPaymentResult
-    data object NotAllowed : SimulatedPaymentResult
-    data object NotFound : SimulatedPaymentResult
-    data object AuthenticationRequired : SimulatedPaymentResult
-    data object StaleSession : SimulatedPaymentResult
-    data object Unavailable : SimulatedPaymentResult
-}
-sealed interface ConfirmReceivedResult {
-    data object Completed:ConfirmReceivedResult
-    data object NotAllowed:ConfirmReceivedResult
-    data object NotFound:ConfirmReceivedResult
-    data object AuthenticationRequired:ConfirmReceivedResult
-    data object StaleSession:ConfirmReceivedResult
-    data object Unavailable:ConfirmReceivedResult
-}
-
 interface BuyerOrdersRepository {
     /** Sesión Firebase vigente (null sin sesión); cambia también en un nuevo inicio con el mismo UID. */
     fun observeSession(): Flow<BuyerOrdersSession?>
@@ -156,8 +139,4 @@ interface BuyerOrdersRepository {
     suspend fun detail(session: BuyerOrdersSession, orderId: String): BuyerOrderDetailResult
     suspend fun tracking(session: BuyerOrdersSession, orderId: String): BuyerTrackingResult = BuyerTrackingResult.Unavailable
     suspend fun cancel(session: BuyerOrdersSession, orderId: String): BuyerOrderCancellationResult
-    suspend fun simulatePayment(session: BuyerOrdersSession, orderId: String): SimulatedPaymentResult =
-        SimulatedPaymentResult.Unavailable
-    suspend fun confirmReceived(session: BuyerOrdersSession, orderId: String): ConfirmReceivedResult =
-        ConfirmReceivedResult.Unavailable
 }

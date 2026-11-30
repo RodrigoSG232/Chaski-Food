@@ -10,7 +10,7 @@ import retrofit2.http.*
 @Serializable internal data class StoreOrderResponse(val orderId:String,val createdAtEpochMillis:Long,val status:String,
     val items:List<StoreOrderLineResponse>,val subtotalMinor:Long,val deliveryFeeMinor:Long,val totalMinor:Long,
     val currency:String,val paymentMethod:String,val estimatedPreparationMinutes:Int?=null,val estimatedReadyAtEpochMillis:Long?=null,
-    val readyAtEpochMillis:Long?=null,val tipMinor:Long=0,val simulationStage:String?=null,
+    val readyAtEpochMillis:Long?=null,val tipMinor:Long=0,
     val estimateRevision:Long=0,val preparationExtendedMinutes:Int=0,val pickup:StorePickupResponse?=null,
     val paymentStatus:String?=null,val amountToCollectMinor:Long?=null)
 /** foodApi still sends pickupCode for older APKs (transitional): this app never declares nor reads it. */
@@ -42,10 +42,4 @@ internal interface StoreOrdersApi {
     @POST("stores/{storeId}/orders/{orderId}/pickup-verifications")
     suspend fun verifyPickup(@Path("storeId") storeId:String,@Path("orderId") orderId:String,
         @Header("Authorization") authorization:String,@Body body:JsonObject):Response<PickupVerificationResponse>
-    @POST("stores/{storeId}/orders/{orderId}/simulate-pickup")
-    suspend fun simulatePickup(@Path("storeId") storeId:String,@Path("orderId") orderId:String,
-        @Header("Authorization") authorization:String,@Body body:JsonObject):Response<StoreOrderDecisionResponse>
-    @POST("stores/{storeId}/orders/{orderId}/simulate-arrival")
-    suspend fun simulateArrival(@Path("storeId") storeId:String,@Path("orderId") orderId:String,
-        @Header("Authorization") authorization:String,@Body body:JsonObject):Response<StoreOrderDecisionResponse>
 }

@@ -32,7 +32,8 @@ interface AddressRepository {
     suspend fun createAddress(draft: AddressDraft, operationId: String): ApiResult<Address>
 
     /** Conservar ID/createdAt, actualizar updatedAt y no modificar pedidos históricos. */
-    suspend fun updateAddress(addressId: String, draft: AddressDraft): ApiResult<Address>
+    /** D-D5: [operationId] is stable across retries of the SAME change; a modified draft must use a new one. */
+    suspend fun updateAddress(addressId: String, draft: AddressDraft, operationId: String): ApiResult<Address>
 
     /**
      * Revalidar estado remoto. Al borrar la predeterminada con otras direcciones,
@@ -42,11 +43,12 @@ interface AddressRepository {
      */
     suspend fun deleteAddress(
         addressId: String,
-        replacementDefaultAddressId: String? = null,
+        replacementDefaultAddressId: String?,
+        operationId: String,
     ): ApiResult<Unit>
 
     /** Cambia la preferencia remota, pero conserva una selección local válida. */
-    suspend fun setDefaultAddress(addressId: String): ApiResult<Unit>
+    suspend fun setDefaultAddress(addressId: String, operationId: String): ApiResult<Unit>
 
     /** Comprueba propiedad/existencia y guarda solo el ID local por UID, no la preferencia. */
     suspend fun selectAddress(addressId: String): ApiResult<Unit>

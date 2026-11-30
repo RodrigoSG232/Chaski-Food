@@ -27,20 +27,14 @@ object ChaskiDestinations {
     const val RESTAURANT_DETAIL = "restaurant/{storeId}"
     const val PRODUCT_DETAIL = "restaurant/{storeId}/product/{productId}"
     const val CART = "cart"
-    const val MENU_TOPPING = "menu_topping"
-    const val YOUR_ORDER = "your_order"
     const val CHECKOUT = "checkout"
     const val CHECKOUT_RECOVERY = "checkout_recovery"
-    const val PAYMENT = "payment"
-    const val ADD_CARD = "add_card"
-    const val ORDER_PLACED = "order_placed"
-    const val ORDER_TRACKING = "order_tracking"
-    const val ORDER_PROGRESS = "order_progress"
-    const val ORDER_DELIVERED = "order_delivered"
-    const val ORDER_RATING = "order_rating"
-    const val PROFILE_PAYMENTS = "profile_payments"
-    const val REFER_FRIEND = "refer_friend"
-    const val SOCIAL_ACCOUNTS = "social_accounts"
+    /** HU23 (D-A1): real delivery tracking of one own order; the full 64-char ID travels in the route. */
+    const val ORDER_TRACKING = "order_tracking/{orderId}"
+    const val ORDER_RATING = "order_rating/{orderId}"
+    const val ORDER_INCIDENTS = "order_incidents/{orderId}?status={status}&outcome={outcome}&storeId={storeId}"
+    const val ADMIN_ORDER_INCIDENTS = "admin_order_incidents"
+    const val ORDER_CHAT = "order_chat/{orderId}"
     const val ADD_LOCATION = "add_location"
     const val LOCATIONS = "locations"
     const val ADDRESS_BOOK = "address_book"
@@ -61,10 +55,6 @@ object ChaskiDestinations {
     const val STORE_OPERATIONS = "store_operations"
     const val MANAGE_CATALOG = "manage_catalog"
     const val STORE_PRODUCT_CONFIGURATION = "store_product_configuration"
-
-    const val FOODS_PER_CATEGORY = "foods/{category}"
-    const val FILTER = "filter"
-    const val SEARCH_CATEGORIES = "search_categories"
 }
 
 enum class ChaskiTab(

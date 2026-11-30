@@ -1,5 +1,6 @@
 package com.chaskifood.app.feature.business.data
 
+import com.chaskifood.app.core.firebase.FirebaseErrorMessages
 import com.chaskifood.app.feature.business.data.remote.CommercialMutation
 import com.chaskifood.app.feature.business.data.remote.CommercialBusiness
 import com.chaskifood.app.core.common.ApiResult
@@ -75,7 +76,7 @@ class FirebaseBusinessRepository @Inject constructor(
         catch (_: Exception) { trySend(ApiResult.Failure("No tienes permisos administrativos.")); close(); return@callbackFlow }
         val listener = collectionRef.addSnapshotListener { snapshot, error ->
             if (error != null) {
-                trySend(ApiResult.Failure(error.localizedMessage ?: "Error al consultar solicitudes.", error))
+                trySend(ApiResult.Failure(FirebaseErrorMessages.userMessage(error, "Error al consultar solicitudes."), error))
                 return@addSnapshotListener
             }
 
@@ -140,104 +141,11 @@ class FirebaseBusinessRepository @Inject constructor(
     override suspend fun suspendBusiness(requestId: String, reason: String, adminEmail: String,
         businessName: String, ruc: String): ApiResult<BusinessSuspensionResult> = operation {
         require(reason.isNotBlank()) { "Indica el motivo de suspensión." }
-        val admin = access.requireAdmin()
-        // La consulta obtiene los IDs; la transacción vuelve a leer cada local antes de escribir.
-        val listedStores = storesRef.whereEqualTo("businessId", requestId).get(Source.SERVER).await()
-        check(!listedStores.metadata.isFromCache && !listedStores.metadata.hasPendingWrites()) {
-            "No se pudieron verificar los locales del negocio en el servidor."
-        }
-        val storeReferences = listedStores.documents.map { it.reference }
-        val businessReference = collectionRef.document(requestId)
-        val businessAudit = auditLogsRef.document()
-        val suspensionTask = firestore.runTransaction { transaction ->
-            val business = transaction.get(businessReference)
-            check(business.exists() && business.getString("status") == BusinessStatus.APPROVED.name) {
-                "El estado del negocio cambió. Actualiza la lista antes de continuar."
-            }
-            val stores = storeReferences.map(transaction::get)
-            check(stores.all { it.exists() && it.getString("businessId") == requestId }) {
-                "Los locales del negocio cambiaron. Actualiza la lista antes de continuar."
-            }
-            val activeStores = stores.filter { it.getString("status") == StoreStatus.ACTIVE.name }
-            // Límite conservador: cada local activo exige su actualización y auditoría
-            // dentro del máximo de lecturas de documentos impuesto por las reglas.
-            check(activeStores.size <= 8) {
-                "Hay demasiados locales activos para suspenderlos en una sola operación segura."
-            }
-            check(access.requireUser().uid == admin.uid) { "La sesión cambió." }
-
-            transaction.update(businessReference, mapOf(
-                "status" to BusinessStatus.SUSPENDED.name,
-                "suspensionReason" to reason.trim(),
-                "reviewedBy" to (admin.email ?: admin.uid),
-                "reviewedAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-                "lastAuditId" to businessAudit.id,
-            ))
-            transaction.set(businessAudit, mapOf(
-                "adminUid" to admin.uid, "adminEmail" to (admin.email ?: admin.uid),
-                "action" to "SUSPENDER_NEGOCIO", "targetBusinessId" to requestId,
-                "targetBusinessName" to business.getString("businessName").orEmpty(),
-                "targetRuc" to business.getString("ruc").orEmpty(), "details" to reason.trim(),
-                "previousStatus" to BusinessStatus.APPROVED.name,
-                "newStatus" to BusinessStatus.SUSPENDED.name,
-                "timestamp" to FieldValue.serverTimestamp(),
-            ))
-            activeStores.forEach { store ->
-                val audit = auditLogsRef.document()
-                transaction.update(store.reference, mapOf(
-                    "status" to StoreStatus.INACTIVE.name,
-                    "lastAuditId" to audit.id,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ))
-                transaction.set(audit, mapOf(
-                    "adminUid" to admin.uid, "adminEmail" to (admin.email ?: admin.uid),
-                    "action" to "INACTIVAR_LOCAL_POR_SUSPENSION_NEGOCIO",
-                    "targetStoreId" to store.id, "targetBusinessId" to requestId,
-                    "targetBusinessName" to store.getString("name").orEmpty(),
-                    "targetRuc" to "", "details" to reason.trim(),
-                    "previousStatus" to StoreStatus.ACTIVE.name,
-                    "newStatus" to StoreStatus.INACTIVE.name,
-                    "timestamp" to FieldValue.serverTimestamp(),
-                ))
-            }
-        }
-        try {
-            suspensionTask.await()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: FirebaseFirestoreException) {
-            if (error.code in setOf(
-                    FirebaseFirestoreException.Code.UNAVAILABLE,
-                    FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
-                    FirebaseFirestoreException.Code.UNKNOWN,
-                    FirebaseFirestoreException.Code.INTERNAL,
-                )) {
-                throw IllegalStateException(
-                    "No se pudo confirmar si la suspensión se aplicó. Actualiza el negocio y sus locales antes de repetir la operación.",
-                    error,
-                )
-            }
-            throw error
-        }
-
-        // Una creación posterior a la consulta inicial no formó parte de la transacción.
-        // La transacción ya fue confirmada: un problema aquí no revierte la suspensión.
-        try {
-            val remaining = storesRef.whereEqualTo("businessId", requestId)
-                .get(Source.SERVER).await()
-            when {
-                remaining.metadata.isFromCache || remaining.metadata.hasPendingWrites() ->
-                    BusinessSuspensionResult.COMMITTED_UNVERIFIED
-                remaining.documents.any { it.getString("status") == StoreStatus.ACTIVE.name } ->
-                    BusinessSuspensionResult.COMMITTED_ACTIVE_STORES
-                else -> BusinessSuspensionResult.VERIFIED
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            BusinessSuspensionResult.COMMITTED_UNVERIFIED
-        }
+        access.requireAdmin()
+        // D-C9: foodApi suspends the business and inactivates every active store atomically (no 8-store limit);
+        // a definitive answer means the whole cascade was applied, so there is nothing left to verify locally.
+        commercial.suspendBusiness(requestId, reason)
+        BusinessSuspensionResult.VERIFIED
     }
 
     override suspend fun reactivateBusiness(requestId: String, adminEmail: String,
@@ -275,6 +183,8 @@ class FirebaseBusinessRepository @Inject constructor(
     private suspend fun <T> operation(block: suspend () -> T): ApiResult<T> = try {
         ApiResult.Success(block())
     } catch (cancelled: CancellationException) { throw cancelled }
+    // Firebase (texto técnico en inglés) se traduce; require/check y el cliente comercial ya traen mensajes en español.
+    catch (error: com.google.firebase.FirebaseException) { ApiResult.Failure(FirebaseErrorMessages.userMessage(error, "No se pudo completar la operación."), error) }
     catch (error: Exception) { ApiResult.Failure(error.message ?: "No se pudo completar la operación.", error) }
 
     override fun getAuditLogs(): Flow<ApiResult<List<AuditLog>>> = callbackFlow {
@@ -282,7 +192,7 @@ class FirebaseBusinessRepository @Inject constructor(
         catch (_: Exception) { trySend(ApiResult.Failure("No tienes permisos administrativos.")); close(); return@callbackFlow }
         val listener = auditLogsRef.addSnapshotListener { snapshot, error ->
             if (error != null) {
-                trySend(ApiResult.Failure(error.localizedMessage ?: "Error al consultar auditoría.", error))
+                trySend(ApiResult.Failure(FirebaseErrorMessages.userMessage(error, "Error al consultar auditoría."), error))
                 return@addSnapshotListener
             }
 

@@ -9,12 +9,16 @@ import com.chaskifood.app.feature.cart.data.local.CartEntity
 import com.chaskifood.app.feature.cart.data.local.CartItemEntity
 
 @Database(
-    entities = [AppConfigEntity::class, CartEntity::class, CartItemEntity::class, CheckoutIntentEntity::class],
-    version = 3,
+    entities = [AppConfigEntity::class, CartEntity::class, CartItemEntity::class, CheckoutIntentEntity::class,
+        com.chaskifood.app.feature.search.data.local.OfferCacheEntity::class,
+        com.chaskifood.app.feature.rating.data.local.PendingRatingEntity::class],
+    version = 5,
     exportSchema = true,
 )
 abstract class ChaskiDatabase : RoomDatabase() {
     abstract fun appConfigDao(): AppConfigDao
     internal abstract fun checkoutIntentDao(): CheckoutIntentDao
     abstract fun cartDao(): CartDao
+    abstract fun pendingRatingDao(): com.chaskifood.app.feature.rating.data.local.PendingRatingDao
+    abstract fun offerCacheDao(): com.chaskifood.app.feature.search.data.local.OfferCacheDao
 }

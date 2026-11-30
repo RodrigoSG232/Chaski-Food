@@ -12,18 +12,46 @@ import org.junit.Test
 class StoreProductConfigurationDocumentMapperTest {
 
     @Test
-    fun `serializa identidad precio disponibilidad y auditoria`() {
-        val fields = StoreProductConfigurationDocumentMapper.toFields(configuration(), "user-1")
+    fun `serializa identidad precio disponibilidad y fecha sin uid del editor`() {
+        val fields = StoreProductConfigurationDocumentMapper.toFields(configuration())
 
         assertEquals(
-            setOf("businessId", "storeId", "productId", "price", "availability", "updatedAt", "updatedBy", "showInPromotions"),
+            setOf("businessId", "storeId", "productId", "price", "availability", "updatedAt", "showInPromotions"),
             fields.keys,
         )
         assertEquals(12.50, fields["price"])
         assertEquals("OUT_OF_STOCK", fields["availability"])
         assertEquals(false, fields["showInPromotions"])
         assertEquals(FieldValue.serverTimestamp(), fields["updatedAt"])
-        assertEquals("user-1", fields["updatedBy"])
+    }
+
+    @Test
+    fun `el registro privado del editor tiene solo identidad, ultimo editor y fecha del servidor`() {
+        val fields = StoreProductConfigurationDocumentMapper.toEditorFields(configuration(), "editor-ficticio")
+
+        assertEquals(setOf("configId", "storeId", "businessId", "lastEditorUid", "updatedAt"), fields.keys)
+        assertEquals("store-1_product-1", fields["configId"])
+        assertEquals("editor-ficticio", fields["lastEditorUid"])
+        assertEquals(FieldValue.serverTimestamp(), fields["updatedAt"])
+        assertThrows(IllegalArgumentException::class.java) {
+            StoreProductConfigurationDocumentMapper.toEditorFields(configuration(), " ")
+        }
+    }
+
+    @Test
+    fun `la actualizacion retira el updatedBy legado`() {
+        val fields = StoreProductConfigurationDocumentMapper.toUpdateFields(configuration())
+
+        assertEquals(FieldValue.delete(), fields["updatedBy"])
+        assertEquals(FieldValue.serverTimestamp(), fields["updatedAt"])
+    }
+
+    @Test
+    fun `acepta documentos sin updatedBy y documentos legados con updatedBy`() {
+        assertEquals(configuration(), StoreProductConfigurationDocumentMapper.fromDocument(
+            "store-1_product-1", document() - "updatedBy"))
+        assertEquals(configuration(), StoreProductConfigurationDocumentMapper.fromDocument(
+            "store-1_product-1", document() + ("updatedBy" to "legacy-user")))
     }
 
     @Test
@@ -62,6 +90,7 @@ class StoreProductConfigurationDocumentMapperTest {
             document() + ("availability" to "UNKNOWN"),
             document() + ("price" to 10.999),
             document() + ("updatedBy" to ""),
+            document() + ("updatedBy" to 7L),
             document() + ("updatedAt" to null),
             document() + ("extra" to true),
             document() + ("showInPromotions" to "yes"),
@@ -110,6 +139,5 @@ class StoreProductConfigurationDocumentMapperTest {
         "price" to 12.50,
         "availability" to "OUT_OF_STOCK",
         "updatedAt" to Timestamp(1, 0),
-        "updatedBy" to "user-1",
     )
 }

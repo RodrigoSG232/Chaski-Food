@@ -194,9 +194,9 @@ class FirebaseAddressRepositoryTest {
     @Test
     fun `rutas manipuladas se rechazan antes de fuentes remotas`() = runTest {
         assertTrue(repository.createAddress(draft(), "otra/ruta") is ApiResult.Failure)
-        assertTrue(repository.updateAddress("../otra", draft()) is ApiResult.Failure)
-        assertTrue(repository.deleteAddress("A", "otra/ruta") is ApiResult.Failure)
-        assertTrue(repository.setDefaultAddress("otra/ruta") is ApiResult.Failure)
+        assertTrue(repository.updateAddress("../otra", draft(), "op-1") is ApiResult.Failure)
+        assertTrue(repository.deleteAddress("A", "otra/ruta", "op-2") is ApiResult.Failure)
+        assertTrue(repository.setDefaultAddress("otra/ruta", "op-3") is ApiResult.Failure)
         assertEquals(0, remote.writes)
     }
 
@@ -249,10 +249,10 @@ class FirebaseAddressRepositoryTest {
             afterWrite()
             return address(operationId)
         }
-        override suspend fun update(ownerUid: String, addressId: String, draft: AddressDraft, checkSession: () -> Unit) =
+        override suspend fun update(ownerUid: String, addressId: String, draft: AddressDraft, operationId: String, checkSession: () -> Unit) =
             create(ownerUid, draft, addressId, checkSession)
-        override suspend fun delete(ownerUid: String, addressId: String, replacementId: String?, checkSession: () -> Unit) { checkSession(); writes++ }
-        override suspend fun setDefault(ownerUid: String, addressId: String, checkSession: () -> Unit) { checkSession(); writes++ }
+        override suspend fun delete(ownerUid: String, addressId: String, replacementId: String?, operationId: String, checkSession: () -> Unit) { checkSession(); writes++ }
+        override suspend fun setDefault(ownerUid: String, addressId: String, operationId: String, checkSession: () -> Unit) { checkSession(); writes++ }
     }
 
     companion object {

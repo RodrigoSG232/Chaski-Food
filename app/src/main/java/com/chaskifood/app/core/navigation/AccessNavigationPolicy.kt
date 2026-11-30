@@ -9,19 +9,16 @@ object AccessNavigationPolicy {
         ChaskiDestinations.VERIFY_PHONE, ChaskiDestinations.FORGOT_PASSWORD,
         ChaskiDestinations.CHECK_EMAIL, ChaskiDestinations.LOCATION, ChaskiDestinations.LOCATION_SEARCH)
     private val purchaseRoutes = setOf(ChaskiDestinations.RESTAURANTS, ChaskiDestinations.RESTAURANT_DETAIL,
-        ChaskiDestinations.PRODUCT_DETAIL, ChaskiDestinations.CART, ChaskiDestinations.CHECKOUT,
-        ChaskiDestinations.SEARCH_CATEGORIES, ChaskiDestinations.FOODS_PER_CATEGORY,
-        ChaskiDestinations.FILTER, ChaskiDestinations.MENU_TOPPING, ChaskiDestinations.YOUR_ORDER,
-        ChaskiDestinations.PAYMENT, ChaskiDestinations.ADD_CARD,
-        ChaskiDestinations.ORDER_PLACED, ChaskiDestinations.ORDER_TRACKING, ChaskiDestinations.ORDER_PROGRESS,
-        ChaskiDestinations.ORDER_DELIVERED, ChaskiDestinations.ORDER_RATING)
-    private val personalPurchaseRoutes = setOf(ChaskiDestinations.MY_ORDERS, ChaskiDestinations.ORDER_DETAIL)
+        ChaskiDestinations.PRODUCT_DETAIL, ChaskiDestinations.CART, ChaskiDestinations.CHECKOUT)
+    private val personalPurchaseRoutes = setOf(ChaskiDestinations.MY_ORDERS, ChaskiDestinations.ORDER_DETAIL,
+        ChaskiDestinations.ORDER_TRACKING, ChaskiDestinations.ORDER_RATING,
+        ChaskiDestinations.ORDER_INCIDENTS, ChaskiDestinations.ORDER_CHAT)
     private val adminRoutes = setOf(ChaskiDestinations.ADMIN_BUSINESS_REVIEW,
         ChaskiDestinations.ADMIN_BUSINESS_SUPERVISION, ChaskiDestinations.ADMIN_AUDIT_LOG,
-        ChaskiDestinations.ADMIN_PICKUP_INCIDENTS, ChaskiDestinations.ADMIN_COLLECTION_REVIEWS)
+        ChaskiDestinations.ADMIN_PICKUP_INCIDENTS, ChaskiDestinations.ADMIN_COLLECTION_REVIEWS,
+        ChaskiDestinations.ADMIN_ORDER_INCIDENTS)
     private val personalRoutes = setOf(ChaskiDestinations.MAIN, ChaskiDestinations.PROFILE_INFO,
-        ChaskiDestinations.ADDRESS_BOOK, ChaskiDestinations.PROFILE_PAYMENTS,
-        ChaskiDestinations.REFER_FRIEND, ChaskiDestinations.SOCIAL_ACCOUNTS,
+        ChaskiDestinations.ADDRESS_BOOK,
         ChaskiDestinations.ADD_LOCATION, ChaskiDestinations.LOCATIONS)
     fun allows(resolution: AccessResolution?, route: String?, businessId: String? = null,
         storeId: String? = null, resubmit: Boolean = false): Boolean {

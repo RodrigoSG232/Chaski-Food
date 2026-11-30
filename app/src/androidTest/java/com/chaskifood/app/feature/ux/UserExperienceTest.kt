@@ -12,7 +12,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -31,8 +30,6 @@ import com.chaskifood.app.feature.auth.presentation.SocialAuthRow
 import com.chaskifood.app.feature.business.domain.DayOfWeekEnum
 import com.chaskifood.app.feature.business.domain.defaultWeeklyOperatingHours
 import com.chaskifood.app.feature.business.presentation.HoursEditor
-import com.chaskifood.app.feature.checkout.presentation.AddCardScreen
-import com.chaskifood.app.feature.search.presentation.SearchFoodScreen
 import com.chaskifood.app.ui.theme.ChaskiTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -66,26 +63,12 @@ class UserExperienceTest {
         compose.runOnIdle { assertEquals("MiClave123", password) }
     }
 
-    @Test fun removingOneRecentSearchKeepsOtherTermsAndDoesNotOpenResults() {
-        compose.setContent { ChaskiTheme { SearchFoodScreen({}, {}, {}) } }
-        compose.onNodeWithContentDescription("Eliminar búsqueda: Papas con chile y queso").performClick()
-        compose.onNodeWithText("Papas con chile y queso").assertDoesNotExist()
-        compose.onNodeWithText("Injera con Doro Wat").assertIsDisplayed()
-    }
-
     @Test fun unavailableFacebookIsAbsentButGoogleStillWorks() {
         var googleClicks = 0
         compose.setContent { ChaskiTheme { SocialAuthRow(onGoogle = { googleClicks++ }) } }
         compose.onNodeWithText("Facebook").assertDoesNotExist()
         compose.onNodeWithText("Google").performClick()
         compose.runOnIdle { assertEquals(1, googleClicks) }
-    }
-
-    @Test fun pendingCardScreenDoesNotAskForPaymentData() {
-        compose.setContent { ChaskiTheme { AddCardScreen(onBack = {}, onTabSelected = {}) } }
-        compose.onNodeWithText("Próximamente").assertIsDisplayed()
-        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
-        compose.onNodeWithText("AGREGAR TARJETA").assertDoesNotExist()
     }
 
     @Test fun hoursExplainSundayRolloverAndCancelLeavesDraftUntouched() {

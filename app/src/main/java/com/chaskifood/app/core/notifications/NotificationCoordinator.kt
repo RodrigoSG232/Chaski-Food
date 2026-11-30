@@ -31,7 +31,8 @@ class NotificationCoordinator @Inject internal constructor(@ApplicationContext p
     private val api=retrofit.newBuilder().baseUrl(BuildConfig.ELIGIBILITY_API_BASE_URL).build().create(DeviceApi::class.java)
     private val preferences=app.getSharedPreferences("notification_installation",Context.MODE_PRIVATE)
     private val installationId=preferences.getString("id",null)?:UUID.randomUUID().toString().also {preferences.edit().putString("id",it).apply()}
-    private val registrar=DeviceRegistrar(api,sessions,tokens,installationId,{withContext(Dispatchers.IO){nextBindingVersion()}},::pushToken)
+    private val registrar=DeviceRegistrar(api,sessions,tokens,installationId,{withContext(Dispatchers.IO){nextBindingVersion()}},::pushToken,
+        {revokePendingInsideLock()})
     private val dedup=NoticeDeduplicator()
     private var started=false
     // Main-scope state: the session whose binding this process already refreshed, and a nudge for rotated tokens.
@@ -96,6 +97,7 @@ class NotificationCoordinator @Inject internal constructor(@ApplicationContext p
             val eligible=NoticePolicy.canRegister(session.uid,state)
             if(eligible && registered==null){
                 var retryDelayMs=15_000L
+                var attempts=0
                 while(sessions.isCurrent(session) && registered!=session){
                     when(registrar.register(session)){
                         RegistrationOutcome.REGISTERED->{
@@ -103,6 +105,9 @@ class NotificationCoordinator @Inject internal constructor(@ApplicationContext p
                             break
                         }
                         RegistrationOutcome.FAILED->{
+                            // HU31: after the in-process retries, WorkManager keeps retrying with network and system backoff,
+                            // surviving process death. The worker registers only the session that is current when it runs.
+                            if(++attempts>=IN_PROCESS_REGISTRATION_ATTEMPTS){NotificationWork.enqueueRegistration(app);break}
                             delay(retryDelayMs)
                             retryDelayMs=(retryDelayMs*2).coerceAtMost(60_000L)
                         }
@@ -132,10 +137,39 @@ class NotificationCoordinator @Inject internal constructor(@ApplicationContext p
         manager.cancelAll();dedup.clear();clearPending()
         registrar.unregister(sessions.current(),signOut=true)
         registered=null
-        // A new token for the next account; an offline failure leaves a binding the server rebinds or the UID check drops.
-        if(BuildConfig.FIREBASE_MODE!="LOCAL")try {withTimeoutOrNull(5000){push.delete()}}
-            catch(e:CancellationException){throw e}catch(_:Exception){}
+        // D-D3: invalidating the FCM token needs no account credentials. If it fails (offline), the revocation stays
+        // pending (persisted, no token stored) and is completed by TokenRevocationWorker or, at the latest, by the next
+        // registration before it reads a token. The server removes the orphan binding on the next INVALID_TOKEN send.
+        if(BuildConfig.FIREBASE_MODE!="LOCAL"){
+            val revoked=try {withTimeoutOrNull(5000){push.delete();true}?:false}
+                catch(e:CancellationException){throw e}catch(_:Exception){false}
+            if(!revoked){markRevocationPending();NotificationWork.enqueueRevocation(app)}
+        }
     }
+
+    /** Called by TokenRevocationWorker. null = nothing pending, true = revoked now, false = retry later. */
+    internal suspend fun completePendingRevocation():Boolean?=
+        registrar.revokeIfPending(::isRevocationPending,{push.delete()},::clearRevocationPending)
+
+    /** Called by DeviceRegistrationWorker: registers only the session that is current now (never a stale one). */
+    internal suspend fun registerCurrentSession():RegistrationOutcome {
+        val session=sessions.current()
+        if(session.uid==null || registered==session)return RegistrationOutcome.SESSION_CHANGED
+        if(!NoticePolicy.canRegister(session.uid,access.currentState()))return RegistrationOutcome.NOT_ELIGIBLE
+        val outcome=registrar.register(session)
+        if(outcome==RegistrationOutcome.REGISTERED && sessions.isCurrent(session))registered=session
+        return outcome
+    }
+
+    /** Inside the registrar lock: a pending revocation must complete before a new token is read; LOCAL has none. */
+    private suspend fun revokePendingInsideLock():Boolean {
+        if(BuildConfig.FIREBASE_MODE=="LOCAL" || !isRevocationPending())return true
+        return try {withTimeoutOrNull(10_000){push.delete();clearRevocationPending();true}?:false}
+            catch(e:CancellationException){throw e}catch(_:Exception){false}
+    }
+    internal fun isRevocationPending():Boolean=preferences.getBoolean("revocationPending",false)
+    private fun markRevocationPending(){preferences.edit().putBoolean("revocationPending",true).commit()}
+    private fun clearRevocationPending(){preferences.edit().remove("revocationPending").commit()}
     internal fun allowed(notice:NewOrderNotice):Boolean {
         val session=sessions.current()
         if(session.uid!=notice.recipientUid)return false
@@ -175,5 +209,6 @@ class NotificationCoordinator @Inject internal constructor(@ApplicationContext p
             .setContentTitle(title).setContentText(body).setAutoCancel(true).setContentIntent(pending).build())
         return true
     }
-    companion object { const val CHANNEL="new_store_orders"; const val BUYER_CHANNEL="buyer_order_updates" }
+    companion object { const val CHANNEL="new_store_orders"; const val BUYER_CHANNEL="buyer_order_updates"
+        internal const val IN_PROCESS_REGISTRATION_ATTEMPTS=3 }
 }

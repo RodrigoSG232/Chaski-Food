@@ -12,12 +12,19 @@ import { PickupIncidentService } from "./orders/pickupIncidentService";
 import { CollectionReconciliationService } from "./orders/collectionReconciliationService";
 import { parseReconciliationCommand } from "./orders/collectionReconciliationPolicy";
 import { requireFoodAdmin } from "./orders/adminAccess";
+import { BusinessSuspensionService, parseSuspensionCommand } from "./admin/businessSuspensionService";
 import { parsePickupUnlockRequest, parsePickupVerificationRequest } from "./orders/pickupSecurityPolicy";
-import { FoodDeliverySimulationService } from "./orders/foodDeliverySimulationService";
 import { RiderActivation } from "./integration/riderActivation";
 import { BuyerOrdersReader } from "./orders/buyerOrdersReader";
 import { OrderCancellationService } from "./orders/orderCancellationService";
-import { SimulatedPaymentService } from "./orders/simulatedPaymentService";
+import { OrderRatingService } from "./orders/orderRatingService";
+import { parseRatingRequest } from "./orders/orderRatingPolicy";
+import { OrderIncidentService } from "./orders/orderIncidentService";
+import { DeliveryChatService } from "./orders/deliveryChatService";
+import { deliveryChatEnabled, parseChatMessage } from "./orders/deliveryChatPolicy";
+import { parseAdminIncidentCommand, parseIncidentRequest } from "./orders/orderIncidentPolicy";
+import { readEvidence, StorageEvidenceVerifier } from "./orders/storageEvidenceVerifier";
+import { parsePermitRequest } from "./orders/incidentUploadPolicy";
 import { OrderService } from "./orders/orderService";
 import { OrderHttpError, parseOrderSubmission } from "./orders/orderRequest";
 import { intentId as validateIntentId } from "./orders/orderModels";
@@ -34,6 +41,7 @@ import { InconsistentData } from "./eligibility/storeEligibilityPolicy";
 import { checkStoreEligibility } from "./eligibility/storeEligibilityService";
 import { createDeliveryQuote, QuoteError } from "./delivery/deliveryQuoteService";
 import { parseDeliveryQuoteRequest } from "./delivery/deliveryQuoteRequest";
+import { buyerContactFromProfile } from "./orders/buyerContact";
 import { RouteReader } from "./delivery/routeReader";
 import { RuntimeEnvironment, routeSourceForRuntime } from "./runtimeEnvironment";
 
@@ -41,8 +49,12 @@ export interface FoodApiDependencies {
   runtime(): RuntimeEnvironment;
   app(runtime: RuntimeEnvironment): App;
   routeFixture?: string;
-  /** E5: Rider scope (CHASKI_RIDER_ACTIVATION). Absent = DISABLED; an invalid value makes simulations fail closed. */
+  /** E5: Rider scope (CHASKI_RIDER_ACTIVATION). Absent = DISABLED; an invalid value fails closed. */
   riderActivation?: () => RiderActivation;
+  /** HU25: explicit activation of the delivery chat (DISABLED by default). */
+  deliveryChat?: () => boolean;
+  /** HU26: incident photos (CHASKI_INCIDENT_EVIDENCE). DISABLED by default; reports without photos always work. */
+  incidentEvidence?: () => boolean;
   routeReader(runtime: RuntimeEnvironment): { reader: RouteReader };
 }
 /** Same authoritative services in LOCAL and CLOUD; tests inject only platform boundaries. */
@@ -97,7 +109,6 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
       }
       const extensionPath = /^\/api\/v1\/stores\/([^/]+)\/orders\/([^/]+)\/preparation-extensions\/?$/.exec(request.path);
       const readyPath = /^\/api\/v1\/stores\/([^/]+)\/orders\/([^/]+)\/ready-for-pickup\/?$/.exec(request.path);
-      const storeSimulationPath = /^\/api\/v1\/stores\/([^/]+)\/orders\/([^/]+)\/simulate-(pickup|arrival)\/?$/.exec(request.path);
       const pickupVerificationPath = /^\/api\/v1\/stores\/([^/]+)\/orders\/([^/]+)\/pickup-verifications\/?$/.exec(request.path);
       const pickupIncidentsPath = /^\/api\/v1\/admin\/pickup-incidents\/?$/.test(request.path);
       const pickupUnlockPath = /^\/api\/v1\/admin\/pickup-incidents\/([^/]+)\/unlock\/?$/.exec(request.path);
@@ -127,6 +138,23 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
         }
         return;
       }
+      // D-C9 (HU07): administrative suspension with store cascade, atomic and idempotent (operationId).
+      if (/^\/api\/v1\/admin\/business-suspensions\/?$/.test(request.path)) {
+        if (request.method !== "POST") { response.status(405).set("Allow", "POST").json({ error: "METHOD_NOT_ALLOWED" }); return; }
+        try {
+          if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+          const app = dependencies.app(runtime), auth = getAuth(app);
+          const actor = await verifyCommercialIdentity(auth, request.get("authorization"));
+          requireFoodAdmin(actor); // authorization before parsing
+          response.status(200).json(await new BusinessSuspensionService(getFirestore(app)).suspend(actor, parseSuspensionCommand(request.body)));
+        } catch (error) {
+          if (error instanceof AuthenticationRequired) response.status(401).json({ error: "AUTHENTICATION_REQUIRED" });
+          else if (error instanceof OrderHttpError) response.status(error.status).json({ error: error.code });
+          else if (error instanceof CommercialAccessError) response.status(error.status).json({ error: error.code });
+          else response.status(503).json({ error: "SUSPENSION_UNAVAILABLE" });
+        }
+        return;
+      }
       // E5.4a: admin-only collection reconciliation (narrow exception, same claim checks as pickup incidents).
       const reviewsPath = /^\/api\/v1\/admin\/collection-reviews\/?$/.test(request.path);
       const resolvePath = /^\/api\/v1\/admin\/collection-reviews\/([^/]+)\/resolve\/?$/.exec(request.path);
@@ -153,23 +181,113 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
         }
         return;
       }
-      if (storeSimulationPath) {
-        if (request.method !== "POST") { response.status(405).set("Allow", "POST").json({error:"METHOD_NOT_ALLOWED"}); return; }
+      // HU26 (option B): upload permits (same order policy as the report) and admin-only evidence bytes.
+      const buyerPermitPath = /^\/api\/v1\/me\/orders\/([^/]+)\/incident-uploads\/?$/.exec(request.path);
+      const storePermitPath = /^\/api\/v1\/stores\/([^/]+)\/orders\/([^/]+)\/incident-uploads\/?$/.exec(request.path);
+      const adminEvidencePath = /^\/api\/v1\/admin\/order-incidents\/([^/]+)\/([^/]+)\/evidence\/([^/]+)\/?$/.exec(request.path);
+      // One photo per request, raw image/jpeg body (no base64, no JSON, no client metadata); the server writes it privately.
+      const buyerUploadPath = /^\/api\/v1\/me\/orders\/([^/]+)\/incident-uploads\/([^/]+)\/slots\/([^/]+)\/?$/.exec(request.path);
+      const storeUploadPath = /^\/api\/v1\/stores\/([^/]+)\/orders\/([^/]+)\/incident-uploads\/([^/]+)\/slots\/([^/]+)\/?$/.exec(request.path);
+      if (buyerPermitPath || storePermitPath || adminEvidencePath || buyerUploadPath || storeUploadPath) {
+        const expected = adminEvidencePath ? "GET" : buyerUploadPath || storeUploadPath ? "PUT" : "POST";
+        if (request.method !== expected) { response.status(405).set("Allow", expected).json({ error: "METHOD_NOT_ALLOWED" }); return; }
         try {
-          if (Object.keys(request.query).length || request.body && Object.keys(request.body).length)
-            throw new OrderHttpError("INVALID_REQUEST",400);
-          const app=dependencies.app(runtime),auth=getAuth(app);
-          const actor=await verifyCommercialIdentity(auth,request.get("authorization"));
-          response.status(200).json(await new FoodDeliverySimulationService(getFirestore(app),auth,Date.now,dependencies.riderActivation?.()??{mode:"DISABLED"}).storeAction(actor,
-            decodeURIComponent(storeSimulationPath[1]),decodeURIComponent(storeSimulationPath[2]),
-            storeSimulationPath[3] as "pickup"|"arrival"));
-        } catch(error) {
-          if(error instanceof AuthenticationRequired)response.status(401).json({error:"AUTHENTICATION_REQUIRED"});
-          else if(error instanceof OrderHttpError)response.status(error.status).json({error:error.code});
-          else if(error instanceof CommercialAccessError)response.status(error.status===403?403:503)
-            .json({error:error.status===403?"ACCESS_DENIED":"AUTHORIZATION_UNAVAILABLE"});
-          else if(error instanceof URIError)response.status(404).json({error:"ORDER_NOT_FOUND"});
-          else response.status(503).json({error:"SIMULATION_UNAVAILABLE"});
+          if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+          // Effective switch: permits and uploads are refused while photos are disabled (admin viewing stays available).
+          if (!adminEvidencePath && !(dependencies.incidentEvidence?.() ?? false)) throw new OrderHttpError("EVIDENCE_DISABLED", 403);
+          const app = dependencies.app(runtime), auth = getAuth(app);
+          const storage = new StorageEvidenceVerifier(app);
+          const service = new OrderIncidentService(getFirestore(app), auth, storage, Date.now, storage);
+          // Functions keeps the exact received bytes in rawBody; express.raw also leaves a Buffer in body for image/jpeg.
+          const rawBody = () => (request as { rawBody?: unknown }).rawBody ?? request.body;
+          if (buyerUploadPath) {
+            const uid = await verifyBuyerToken(auth, request.get("authorization"));
+            response.status(200).set("Cache-Control", "no-store").json(await service.uploadEvidence({ role: "BUYER", uid }, null,
+              decodeURIComponent(buyerUploadPath[1]), decodeURIComponent(buyerUploadPath[2]), decodeURIComponent(buyerUploadPath[3]),
+              request.get("content-type"), rawBody()));
+          } else if (storeUploadPath) {
+            const actor = await verifyCommercialIdentity(auth, request.get("authorization"));
+            response.status(200).set("Cache-Control", "no-store").json(await service.uploadEvidence(
+              { role: "STORE", uid: actor.uid, storeId: decodeURIComponent(storeUploadPath[1]) }, actor,
+              decodeURIComponent(storeUploadPath[2]), decodeURIComponent(storeUploadPath[3]), decodeURIComponent(storeUploadPath[4]),
+              request.get("content-type"), rawBody()));
+          } else if (buyerPermitPath) {
+            const uid = await verifyBuyerToken(auth, request.get("authorization"));
+            response.status(200).json(await service.createPermit({ role: "BUYER", uid }, null,
+              decodeURIComponent(buyerPermitPath[1]), parsePermitRequest(request.body).permitId));
+          } else {
+            const actor = await verifyCommercialIdentity(auth, request.get("authorization"));
+            if (storePermitPath) {
+              response.status(200).json(await service.createPermit({ role: "STORE", uid: actor.uid, storeId: decodeURIComponent(storePermitPath[1]) },
+                actor, decodeURIComponent(storePermitPath[2]), parsePermitRequest(request.body).permitId));
+            } else {
+              const bytes = await service.adminEvidence(actor, decodeURIComponent(adminEvidencePath![1]), decodeURIComponent(adminEvidencePath![2]),
+                decodeURIComponent(adminEvidencePath![3]), (path, generation) => readEvidence(app, path, generation));
+              response.status(200).set("Content-Type", "image/jpeg").set("Cache-Control", "private, no-store").send(bytes);
+            }
+          }
+        } catch (error) {
+          if (error instanceof AuthenticationRequired) response.status(401).json({ error: "AUTHENTICATION_REQUIRED" });
+          else if (error instanceof OrderHttpError) response.status(error.status).json({ error: error.code });
+          else if (error instanceof CommercialAccessError) {
+            const denied = ["FORBIDDEN", "EMAIL_VERIFICATION_REQUIRED", "AUTHORIZATION_CONFLICT"].includes(error.code);
+            response.status(denied ? 403 : 503).json({ error: denied ? "ACCESS_DENIED" : "AUTHORIZATION_UNAVAILABLE" });
+          } else if (error instanceof URIError) response.status(404).json({ error: "ORDER_NOT_FOUND" });
+          else response.status(503).json({ error: "INCIDENTS_UNAVAILABLE" });
+        }
+        return;
+      }
+      // HU26: general incidents of an order (buyer, authorized responsable, admin queue). Specialised flows stay apart.
+      const buyerIncidentsPath = /^\/api\/v1\/me\/orders\/([^/]+)\/incidents\/?$/.exec(request.path);
+      const storeIncidentsPath = /^\/api\/v1\/stores\/([^/]+)\/orders\/([^/]+)\/incidents\/?$/.exec(request.path);
+      const adminIncidentsPath = /^\/api\/v1\/admin\/order-incidents\/?$/.test(request.path);
+      const adminTransitionPath = /^\/api\/v1\/admin\/order-incidents\/([^/]+)\/([^/]+)\/transition\/?$/.exec(request.path);
+      if (buyerIncidentsPath || storeIncidentsPath || adminIncidentsPath || adminTransitionPath) {
+        const allowed = adminIncidentsPath ? ["GET"] : adminTransitionPath ? ["POST"] : ["GET", "POST"];
+        if (!allowed.includes(request.method)) { response.status(405).set("Allow", allowed.join(", ")).json({ error: "METHOD_NOT_ALLOWED" }); return; }
+        try {
+          const app = dependencies.app(runtime), auth = getAuth(app);
+          const service = new OrderIncidentService(getFirestore(app), auth, new StorageEvidenceVerifier(app));
+          // HU26: the client learns whether photos are enabled from the list; a report WITH photos is refused while disabled.
+          const evidenceEnabled = dependencies.incidentEvidence?.() ?? false;
+          const listed = async (result: Promise<Record<string, unknown>>) => ({ ...(await result), evidenceEnabled });
+          const incidentRequest = (body: unknown) => {
+            const parsed = parseIncidentRequest(body);
+            if (!evidenceEnabled && parsed.evidenceSlots.length) throw new OrderHttpError("EVIDENCE_DISABLED", 403);
+            return parsed;
+          };
+          if (buyerIncidentsPath) {
+            if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+            const uid = await verifyBuyerToken(auth, request.get("authorization"));
+            const reporter = { role: "BUYER" as const, uid }, orderId = decodeURIComponent(buyerIncidentsPath[1]);
+            response.status(200).json(request.method === "GET" ? await listed(service.list(reporter, null, orderId))
+              : await service.report(reporter, null, orderId, incidentRequest(request.body)));
+          } else {
+            const actor = await verifyCommercialIdentity(auth, request.get("authorization"));
+            if (storeIncidentsPath) {
+              if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+              const reporter = { role: "STORE" as const, uid: actor.uid, storeId: decodeURIComponent(storeIncidentsPath[1]) };
+              const orderId = decodeURIComponent(storeIncidentsPath[2]);
+              response.status(200).json(request.method === "GET" ? await listed(service.list(reporter, actor, orderId))
+                : await service.report(reporter, actor, orderId, incidentRequest(request.body)));
+            } else if (adminIncidentsPath) {
+              const keys = Object.keys(request.query);
+              if (keys.some(k => k !== "status")) throw new OrderHttpError("INVALID_REQUEST", 400);
+              response.status(200).json(await service.adminList(actor, request.query.status));
+            } else {
+              requireFoodAdmin(actor); // before parsing: a non-admin learns nothing about the body
+              response.status(200).json(await service.adminTransition(actor, decodeURIComponent(adminTransitionPath![1]),
+                decodeURIComponent(adminTransitionPath![2]), parseAdminIncidentCommand(request.body)));
+            }
+          }
+        } catch (error) {
+          if (error instanceof AuthenticationRequired) response.status(401).json({ error: "AUTHENTICATION_REQUIRED" });
+          else if (error instanceof OrderHttpError) response.status(error.status).json({ error: error.code });
+          else if (error instanceof CommercialAccessError) {
+            const denied = ["FORBIDDEN", "EMAIL_VERIFICATION_REQUIRED", "AUTHORIZATION_CONFLICT"].includes(error.code);
+            response.status(denied ? 403 : 503).json({ error: denied ? "ACCESS_DENIED" : "AUTHORIZATION_UNAVAILABLE" });
+          } else if (error instanceof URIError) response.status(404).json({ error: "ORDER_NOT_FOUND" });
+          else response.status(503).json({ error: "INCIDENTS_UNAVAILABLE" });
         }
         return;
       }
@@ -256,37 +374,51 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
       const trackingPath = /^\/api\/v1\/me\/orders\/([^/]+)\/tracking\/?$/.exec(request.path);
       const myOrderPath = /^\/api\/v1\/me\/orders\/([^/]+)\/?$/.exec(request.path);
       const cancelPath = /^\/api\/v1\/me\/orders\/([^/]+)\/cancel\/?$/.exec(request.path);
-      const simulatedPaymentPath = /^\/api\/v1\/me\/orders\/([^/]+)\/simulate-payment\/?$/.exec(request.path);
-      const confirmReceivedPath = /^\/api\/v1\/me\/orders\/([^/]+)\/confirm-received\/?$/.exec(request.path);
-      if (confirmReceivedPath) {
-        if (request.method !== "POST") { response.status(405).set("Allow","POST").json({error:"METHOD_NOT_ALLOWED"}); return; }
+      // HU25: buyer side of the delivery conversation; messages are read with a rules-restricted Firestore listener.
+      const chatPath = /^\/api\/v1\/me\/orders\/([^/]+)\/chat\/?$/.exec(request.path);
+      const chatMessagesPath = /^\/api\/v1\/me\/orders\/([^/]+)\/chat\/messages\/?$/.exec(request.path);
+      if (chatPath || chatMessagesPath) {
+        const expected = chatPath ? "GET" : "POST";
+        if (request.method !== expected) { response.status(405).set("Allow", expected).json({error:"METHOD_NOT_ALLOWED"}); return; }
         try {
-          if (Object.keys(request.query).length || request.body && Object.keys(request.body).length)
-            throw new OrderHttpError("INVALID_REQUEST",400);
-          const app=dependencies.app(runtime),auth=getAuth(app),uid=await verifyBuyerToken(auth,request.get("authorization"));
-          response.status(200).json(await new FoodDeliverySimulationService(getFirestore(app),auth,Date.now,dependencies.riderActivation?.()??{mode:"DISABLED"})
-            .buyerConfirm(uid,decodeURIComponent(confirmReceivedPath[1])));
-        } catch(error) {
-          if(error instanceof AuthenticationRequired)response.status(401).json({error:"AUTHENTICATION_REQUIRED"});
-          else if(error instanceof OrderHttpError)response.status(error.status).json({error:error.code});
-          else if(error instanceof URIError)response.status(404).json({error:"ORDER_NOT_FOUND"});
-          else response.status(503).json({error:"SIMULATION_UNAVAILABLE"});
+          if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+          const app = dependencies.app(runtime), uid = await verifyBuyerToken(getAuth(app), request.get("authorization"));
+          const service = new DeliveryChatService(getFirestore(app), dependencies.deliveryChat?.() ?? false);
+          response.status(200).json(chatPath ? await service.current(uid, decodeURIComponent(chatPath[1]))
+            : await service.send(uid, decodeURIComponent(chatMessagesPath![1]), parseChatMessage(request.body)));
+        } catch (error) {
+          if (error instanceof AuthenticationRequired) response.status(401).json({error:"AUTHENTICATION_REQUIRED"});
+          else if (error instanceof OrderHttpError) response.status(error.status).json({error:error.code});
+          else if (error instanceof URIError) response.status(404).json({error:"ORDER_NOT_FOUND"});
+          else response.status(503).json({error:"CHAT_UNAVAILABLE"});
         }
         return;
       }
-      if (simulatedPaymentPath) {
-        if (request.method !== "POST") { response.status(405).set("Allow","POST").json({error:"METHOD_NOT_ALLOWED"}); return; }
+      // HU27: own rating of a COMPLETED order and public store aggregates (never individual ratings or comments).
+      const ratingPath = /^\/api\/v1\/me\/orders\/([^/]+)\/rating\/?$/.exec(request.path);
+      const storeRatingsPath = /^\/api\/v1\/store-ratings\/?$/.test(request.path);
+      if (ratingPath || storeRatingsPath) {
+        const allowed = ratingPath ? ["GET", "POST"] : ["GET"];
+        if (!allowed.includes(request.method)) { response.status(405).set("Allow", allowed.join(", ")).json({error:"METHOD_NOT_ALLOWED"}); return; }
         try {
-          if (Object.keys(request.query).length || request.body && Object.keys(request.body).length)
-            throw new OrderHttpError("INVALID_REQUEST",400);
-          const app=dependencies.app(runtime),uid=await verifyBuyerToken(getAuth(app),request.get("authorization"));
-          response.status(200).json(await new SimulatedPaymentService(getFirestore(app))
-            .pay(uid,decodeURIComponent(simulatedPaymentPath[1])));
-        } catch(error) {
-          if(error instanceof AuthenticationRequired)response.status(401).json({error:"AUTHENTICATION_REQUIRED"});
-          else if(error instanceof OrderHttpError)response.status(error.status).json({error:error.code});
-          else if(error instanceof URIError)response.status(404).json({error:"ORDER_NOT_FOUND"});
-          else response.status(503).json({error:"SIMULATED_PAYMENT_UNAVAILABLE"});
+          const app = dependencies.app(runtime), uid = await verifyBuyerToken(getAuth(app), request.get("authorization"));
+          const service = new OrderRatingService(getFirestore(app));
+          if (storeRatingsPath) {
+            const raw = request.query.storeIds;
+            if (typeof raw !== "string" || Object.keys(request.query).length !== 1) throw new OrderHttpError("INVALID_REQUEST", 400);
+            response.status(200).json(await service.storeRatings(raw.split(",")));
+          } else if (request.method === "GET") {
+            if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+            response.status(200).json(await service.get(uid, decodeURIComponent(ratingPath![1])));
+          } else {
+            if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+            response.status(200).json(await service.submit(uid, decodeURIComponent(ratingPath![1]), parseRatingRequest(request.body)));
+          }
+        } catch (error) {
+          if (error instanceof AuthenticationRequired) response.status(401).json({error:"AUTHENTICATION_REQUIRED"});
+          else if (error instanceof OrderHttpError) response.status(error.status).json({error:error.code});
+          else if (error instanceof URIError) response.status(404).json({error:"ORDER_NOT_FOUND"});
+          else response.status(503).json({error:"RATING_UNAVAILABLE"});
         }
         return;
       }
@@ -384,7 +516,9 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
         response.set("X-Quote-Firestore-Reads", String(firestoreReads));
         response.set("X-Route-Source", source);
         response.set("X-Quote-Reused", String(reused));
-        response.status(200).json(quote);
+        // HU03: contacto del perfil normalizado para que la revisión congele lo mismo que createOrder comparará.
+        const profile = (await getFirestore(app).doc(`users/${uid}`).get()).data();
+        response.status(200).json({ ...quote, buyer: buyerContactFromProfile(profile) });
         return;
       }
       const match = /^\/api\/v1\/stores\/([^/]+)\/purchase-eligibility\/?$/.exec(request.path);

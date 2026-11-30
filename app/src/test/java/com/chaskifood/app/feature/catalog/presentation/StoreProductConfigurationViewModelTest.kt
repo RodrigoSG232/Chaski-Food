@@ -351,6 +351,8 @@ private class ConfigurationTestAuth : AuthRepository {
     override suspend fun sendPhoneVerificationCode(activity: Activity, phoneNumber: String): ApiResult<String> = error("unused")
     override suspend fun verifyPhoneCode(verificationId: String, code: String): ApiResult<Unit> = error("unused")
     override suspend fun sendPasswordResetEmail(email: String): ApiResult<Unit> = error("unused")
+    override suspend fun resendEmailVerification() = error("unused")
+    override suspend fun refreshEmailVerification() = error("unused")
     override suspend fun updateProfile(displayName: String): ApiResult<Unit> = error("unused")
     override suspend fun signOut(): Boolean { currentUserFlow.value = null; return true }
 }
@@ -388,6 +390,7 @@ private class ConfigurationTestStores : StoreRepository {
     override suspend fun updateStore(store: BusinessStore): ApiResult<BusinessStore> = error("unused")
     override fun getManagersByBusiness(businessId: String): Flow<ApiResult<List<StoreManager>>> = error("unused")
     override suspend fun revokeManager(businessId: String, email: String): ApiResult<Unit> = error("unused")
+    override suspend fun revokeManagerUrgently(businessId: String, email: String, reason: String): ApiResult<Int> = error("unused")
     override suspend fun assignManager(manager: StoreManager): ApiResult<StoreManager> = error("unused")
     override suspend fun updateOperationalStatus(storeId: String, status: OperationalStatus, pauseReason: String?): ApiResult<Unit> = error("unused")
     override suspend fun updateOperatingHours(storeId: String, hours: List<DayOperatingHours>): ApiResult<Unit> = error("unused")

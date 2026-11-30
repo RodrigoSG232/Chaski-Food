@@ -3,8 +3,10 @@ package com.chaskifood.app.feature.auth.data
 import android.app.Activity
 import com.chaskifood.app.core.common.ApiResult
 import com.chaskifood.app.core.datastore.SessionDataStore
+import com.chaskifood.app.core.firebase.FirebaseErrorMessages
 import com.chaskifood.app.feature.auth.domain.AuthRepository
 import com.chaskifood.app.feature.auth.domain.AuthUser
+import com.chaskifood.app.feature.auth.domain.EmailVerificationStatus
 import com.google.firebase.FirebaseException
 import com.google.firebase.FirebaseTooManyRequestsException
 import com.google.firebase.auth.FirebaseAuth
@@ -39,6 +41,7 @@ class FirebaseAuthRepository @Inject constructor(
     private val profileStore: FirebaseUserProfileStore,
     private val notifications:com.chaskifood.app.core.notifications.NotificationCoordinator,
     private val signOutMarker: SignOutMarkerStore,
+    private val localData: com.chaskifood.app.core.session.SessionLocalDataCleaner,
 ) : AuthRepository {
 
     private var resendToken: PhoneAuthProvider.ForceResendingToken? = null
@@ -67,7 +70,7 @@ class FirebaseAuthRepository @Inject constructor(
             if (user != null && firebaseUser != null) {
                 profileStore.ensure(firebaseUser)
                 val token = firebaseUser.getIdToken(false).await().token ?: ""
-                sessionDataStore.setSession(user.uid, token)
+                sessionDataStore.setSession(user.uid)
                 ApiResult.Success(user)
             } else {
                 ApiResult.Failure("No se pudo obtener la información del usuario.")
@@ -100,13 +103,20 @@ class FirebaseAuthRepository @Inject constructor(
                 profileStore.updateDisplayName(firebaseUser, normalizedName)
                 val user = firebaseUser.toAuthUser().copy(displayName = normalizedName)
                 val token = firebaseUser.getIdToken(false).await().token ?: ""
-                sessionDataStore.setSession(user.uid, token)
+                sessionDataStore.setSession(user.uid)
                 ApiResult.Success(user)
             } else {
                 ApiResult.Failure("No se pudo registrar el usuario.")
             }
         } catch (e: FirebaseAuthUserCollisionException) {
-            ApiResult.Failure("Este correo electrónico ya está registrado. Por favor inicia sesión.")
+            // HU01: email-already-in-use. La colisión siempre es «correo ya registrado» al crear con correo.
+            ApiResult.Failure(SignUpErrorMessages.EMAIL_ALREADY_REGISTERED, e)
+        } catch (e: com.google.firebase.auth.FirebaseAuthException) {
+            ApiResult.Failure(
+                if (accountCreated) "La cuenta se creó, pero no se pudo completar el perfil. Inicia sesión y edita tu nombre si hace falta."
+                else SignUpErrorMessages.forCode(e.errorCode),
+                e,
+            )
         } catch (e: FirebaseFirestoreException) {
             ApiResult.Failure("La cuenta se creó, pero no se pudo guardar el perfil. Inicia sesión para reintentarlo.", e)
         } catch (cancelled: CancellationException) {
@@ -114,7 +124,7 @@ class FirebaseAuthRepository @Inject constructor(
         } catch (e: Exception) {
             ApiResult.Failure(
                 if (accountCreated) "La cuenta se creó, pero no se pudo completar el perfil. Inicia sesión y edita tu nombre si hace falta."
-                else e.localizedMessage ?: "Error al registrarse.",
+                else SignUpErrorMessages.GENERIC,
                 e,
             )
         }
@@ -130,7 +140,7 @@ class FirebaseAuthRepository @Inject constructor(
             if (user != null && firebaseUser != null) {
                 profileStore.ensure(firebaseUser)
                 val token = firebaseUser.getIdToken(false).await().token ?: ""
-                sessionDataStore.setSession(user.uid, token)
+                sessionDataStore.setSession(user.uid)
                 ApiResult.Success(user)
             } else {
                 ApiResult.Failure("No se pudo iniciar sesión con Google.")
@@ -142,7 +152,7 @@ class FirebaseAuthRepository @Inject constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            ApiResult.Failure(e.localizedMessage ?: "Error al iniciar sesión con Google.", e)
+            ApiResult.Failure(FirebaseErrorMessages.userMessage(e, "Error al iniciar sesión con Google."), e)
         }
     }
 
@@ -256,7 +266,7 @@ class FirebaseAuthRepository @Inject constructor(
             firebaseAuth.currentUser?.let { user ->
                 profileStore.ensure(user)
                 val token = user.getIdToken(false).await().token ?: error("No se pudo renovar la sesión.")
-                sessionDataStore.setSession(user.uid, token)
+                sessionDataStore.setSession(user.uid)
             }
             ApiResult.Success(Unit)
         } catch (cancelled: CancellationException) {
@@ -281,7 +291,38 @@ class FirebaseAuthRepository @Inject constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            ApiResult.Failure(e.localizedMessage ?: "Error al enviar el correo de recuperación.", e)
+            ApiResult.Failure(FirebaseErrorMessages.userMessage(e, "Error al enviar el correo de recuperación."), e)
+        }
+    }
+
+    override suspend fun resendEmailVerification(): ApiResult<EmailVerificationStatus> = verificationAction { user ->
+        // Already verified (e.g. in another device): refresh the token instead of sending a useless link.
+        if (user.isEmailVerified) EmailVerificationStatus.VERIFIED
+        else { user.sendEmailVerification().await(); EmailVerificationStatus.SENT }
+    }
+
+    override suspend fun refreshEmailVerification(): ApiResult<EmailVerificationStatus> = verificationAction { user ->
+        if (user.isEmailVerified) EmailVerificationStatus.VERIFIED else EmailVerificationStatus.UNVERIFIED
+    }
+
+    /** Reloads the current account first; a verified account refreshes its ID token so backend checks see the claim. */
+    private suspend fun verificationAction(action: suspend (FirebaseUser) -> EmailVerificationStatus): ApiResult<EmailVerificationStatus> {
+        val user = firebaseAuth.currentUser ?: return ApiResult.Failure("Inicia sesión para verificar tu correo.")
+        if (user.email.isNullOrBlank()) return ApiResult.Failure("Tu cuenta no tiene un correo para verificar.")
+        return try {
+            user.reload().await()
+            // The account may have changed while reloading: never act on behalf of a previous session.
+            if (firebaseAuth.currentUser?.uid != user.uid) return ApiResult.Failure("La sesión cambió. Vuelve a intentarlo.")
+            if (user.isEmailVerified) user.getIdToken(true).await()
+            ApiResult.Success(action(user))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: FirebaseTooManyRequestsException) {
+            ApiResult.Failure("Ya enviamos varios correos. Espera unos minutos antes de pedir otro.", e)
+        } catch (e: FirebaseAuthInvalidUserException) {
+            ApiResult.Failure("Tu sesión ya no es válida. Vuelve a iniciar sesión.", e)
+        } catch (e: Exception) {
+            ApiResult.Failure("No pudimos comprobar tu correo. Revisa tu conexión y vuelve a intentarlo.", e)
         }
     }
 
@@ -307,17 +348,20 @@ class FirebaseAuthRepository @Inject constructor(
         } catch (e: FirebaseFirestoreException) {
             ApiResult.Failure("El nombre cambió en tu cuenta, pero no se guardó en el perfil. Inténtalo de nuevo.", e)
         } catch (e: Exception) {
-            ApiResult.Failure(e.localizedMessage ?: "Error al actualizar el perfil.", e)
+            ApiResult.Failure(FirebaseErrorMessages.userMessage(e, "Error al actualizar el perfil."), e)
         }
     }
 
     override suspend fun signOut(): Boolean {
         // Durable before anything else: if the process dies before the SDK persists signOut, startup completes it.
         // A failed marker never blocks the sign-out; it is reported so the UI can warn about the residual risk.
-        val protected = firebaseAuth.currentUser?.uid?.let(signOutMarker::markSigningOut) ?: true
+        val uid = firebaseAuth.currentUser?.uid
+        val protected = uid?.let(signOutMarker::markSigningOut) ?: true
         notifications.beforeSignOut()
+        localData.beforeSignOut() // D-D2: bounded check of pending Firestore writes; never blocks offline
         firebaseAuth.signOut()
         sessionDataStore.clearSession()
+        uid?.let { localData.afterSignOut(it) } // D-D4: account-scoped local data of the previous account
         return protected
     }
 
@@ -326,7 +370,7 @@ class FirebaseAuthRepository @Inject constructor(
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { false }
         return AuthUser(uid = uid, email = email, displayName = displayName,
-            phoneNumber = phoneNumber, isAdmin = isAdmin)
+            phoneNumber = phoneNumber, isAdmin = isAdmin, emailVerified = isEmailVerified)
     }
 
     internal companion object {

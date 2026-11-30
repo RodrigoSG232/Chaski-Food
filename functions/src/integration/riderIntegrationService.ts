@@ -1,3 +1,5 @@
+import { createDeliveryFailedIncident } from "../orders/orderIncidentService";
+import { applyDeliveryChatLifecycle, closesDeliveryChat, deliveryChatRef } from "../orders/deliveryChatService";
 import { FieldPath,Firestore,Timestamp } from "firebase-admin/firestore";
 import { OrderHttpError } from "../orders/orderRequest";
 import { decideCollection,publicCollectionReview,encodeRiderOrdersCursor,payloadHash,projectRiderOrder,RIDER_PAGE_MAX,RIDER_SCAN_BATCH,RIDER_SCAN_MAX,RiderOrdersCursor,RiderEvent,riderEventAllowedForPayment,riderOrderId,riderPaymentEligibility,RiderTracking } from "./riderIntegrationPolicy";
@@ -8,7 +10,9 @@ import { PickupSecurity,readPickupSecurity,storedPickupSecurity,verificationIsCu
 export class RiderIntegrationService{
   /** E5.3: [activation] limits Rider to the configured stores; DISABLED by default (fail-safe). */
   constructor(private readonly db:Firestore,private readonly now:()=>number=Date.now,
-    private readonly activation:RiderActivation={mode:"DISABLED"}){}
+    private readonly activation:RiderActivation={mode:"DISABLED"},
+    /** HU25: delivery chat lifecycle; DISABLED unless explicitly enabled (Rider cannot take part yet, RID-05). */
+    private readonly deliveryChat=false){}
 
   /** E1.3: READY_FOR_PICKUP ordered by readyAt then document id; eligibility is applied before filling the page.
    * Examines at most RIDER_SCAN_MAX documents; nextCursor always points to the LAST EXAMINED one (may follow an empty page). */
@@ -63,6 +67,9 @@ export class RiderIntegrationService{
         return {contractVersion:1,eventId:event.eventId,orderId:event.orderId,applied:true,lastEventSequence:known.eventSequence,
           ...(known.collectionStatus!==undefined?{collectionStatus:known.collectionStatus,collectionReview:known.collectionReview??null}:{})};}
       if(!order||order.schemaVersion!==1||!orderInRiderScope(this.activation,order))throw new OrderHttpError("ORDER_NOT_FOUND",404);
+      // HU25: read BEFORE any write whether this assignment's chat exists, so closing works even with the flag disabled.
+      const chatExists=closesDeliveryChat(event.eventType)
+        ?(await tx.get(deliveryChatRef(this.db,event.orderId,{id:event.assignmentId,version:event.assignmentVersion}))).exists:false;
       // A NEW assignment needs the store inside the current scope; in-flight deliveries keep their remaining events.
       if(event.eventType==="ASSIGNMENT_ACCEPTED"&&!storeInRiderScope(this.activation,order.storeId))
         throw new OrderHttpError("ORDER_NOT_READY",409);
@@ -131,14 +138,22 @@ export class RiderIntegrationService{
       const publicReview=publicCollectionReview(collectionReview??undefined);
       if(nextSecurity)update.pickupSecurity=storedPickupSecurity(nextSecurity);
       if(nextStatus!==order.status)update.status=nextStatus;
+      // D-C3 (HU28): physical pickup time, written only by the PICKED_UP transition (never by PIN verification, never backfilled).
+      if(event.eventType==="PICKED_UP"&&nextStatus==="IN_DELIVERY"&&order.status!=="IN_DELIVERY")update.pickedUpAt=at;
       if(nextStatus==="COMPLETED")update.completedAt=at;
       tx.update(orderRef,update as Record<string,any>);
+      // D-B6 (HU26): operational incident of an unsuccessful delivery, atomic with the event and deduplicated by it.
+      if(event.eventType==="COMPLETED_UNSUCCESSFULLY")createDeliveryFailedIncident(tx,orderRef,order,event,at);
+      // HU25: open/close the conversation of THIS assignment atomically with the order change.
+      applyDeliveryChatLifecycle(tx,this.db,this.deliveryChat,order,event.eventType,
+        {id:event.assignmentId,version:event.assignmentVersion},event.rider?.id??null,at,chatExists);
       tx.create(eventRef,{schemaVersion:1,...event,payloadHash:hash,receivedAt,
         ...(terminal?{collectionStatus,collectionReview:publicReview}:{})});
       if(nextStatus!==order.status)tx.create(orderRef.collection("status_history").doc(`rider_${event.eventSequence}`),{
         schemaVersion:1,fromStatus:order.status,toStatus:nextStatus,actorUid:"CHASKI_RIDER",occurredAt:at});
       const noticeType:Partial<Record<RiderEvent["eventType"],BuyerNoticeType>>={
-        ASSIGNMENT_ACCEPTED:"RIDER_ASSIGNED",PICKED_UP:"ORDER_PICKED_UP",
+        // HU24 (D-A3): ARRIVED_AT_CUSTOMER (not ARRIVED_AT_MERCHANT) tells the buyer the rider is at the destination.
+        ASSIGNMENT_ACCEPTED:"RIDER_ASSIGNED",PICKED_UP:"ORDER_PICKED_UP",ARRIVED_AT_CUSTOMER:"RIDER_ARRIVED",
         COMPLETED_SUCCESSFULLY:"ORDER_DELIVERED",COMPLETED_UNSUCCESSFULLY:"ORDER_DELIVERY_FAILED"};
       const type=noticeType[event.eventType];
       if(type)createBuyerNoticeEvent(tx,this.db,{orderId:event.orderId,buyerUid:order.buyerUid,type,

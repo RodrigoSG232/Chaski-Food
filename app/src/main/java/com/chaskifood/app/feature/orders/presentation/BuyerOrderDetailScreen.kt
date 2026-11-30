@@ -35,7 +35,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.chaskifood.app.feature.cart.presentation.formatCartPrice
+import com.chaskifood.app.feature.orders.domain.BuyerCancellationOption
 import com.chaskifood.app.feature.orders.domain.BuyerOrderDetail
+import com.chaskifood.app.feature.orders.domain.buyerCancellationOption
 import com.chaskifood.app.ui.components.ChaskiAppBar
 import com.chaskifood.app.ui.components.ChaskiButtonVariant
 import com.chaskifood.app.ui.components.ChaskiButton
@@ -43,50 +45,30 @@ import com.chaskifood.app.ui.theme.*
 
 /** Detalle histórico de una compra propia (HU17). Se actualiza al abrir, al volver a la app y al deslizar hacia abajo. */
 @Composable
-fun BuyerOrderDetailScreen(onBack: () -> Unit, notificationRefresh: String? = null,
-    viewModel: BuyerOrderDetailViewModel = hiltViewModel(),
-    trackingModel: BuyerTrackingViewModel = hiltViewModel()) {
+fun BuyerOrderDetailScreen(onBack: () -> Unit, notificationRefresh: String? = null, onTrack: (String) -> Unit = {},
+    onRate: (String) -> Unit = {},
+    onReport: (String, String, String?) -> Unit = { _, _, _ -> },
+    viewModel: BuyerOrderDetailViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val trackingState by trackingModel.state.collectAsStateWithLifecycle()
-    LaunchedEffect(notificationRefresh) {
-        if (notificationRefresh != null) { viewModel.refreshFromNotification(); trackingModel.refresh() }
-    }
-    var refreshedTrackingStatus by remember { mutableStateOf<String?>(null) }
-    LifecycleResumeEffect(viewModel, trackingModel) {
-        viewModel.refresh(); trackingModel.resume()
-        onPauseOrDispose { trackingModel.pause() }
-    }
-    LaunchedEffect(trackingState.tracking?.status, state.detail?.summary?.status, state.loading) {
-        val status = trackingState.tracking?.status
-        if (status != null && status != refreshedTrackingStatus && state.detail != null &&
-            status != state.detail?.summary?.status && !state.loading && state.message == null) {
-            refreshedTrackingStatus = status
-            viewModel.refresh()
-        }
-    }
-    BuyerOrderDetailContent(state, onBack, onRefresh = { viewModel.refresh(); trackingModel.refresh() }, onCancel = viewModel::cancel,
-        onConfirmReceived = { viewModel.confirmReceived(); trackingModel.refresh() }, trackingState = trackingState,
-        onTrackingRefresh = trackingModel::refresh)
+    LaunchedEffect(notificationRefresh) { if (notificationRefresh != null) viewModel.refreshFromNotification() }
+    // D-A7: no continuous tracking here; the detail refreshes when shown again (e.g. back from the tracking screen).
+    LifecycleResumeEffect(viewModel) { viewModel.refresh(); onPauseOrDispose { } }
+    BuyerOrderDetailContent(state, onBack, onRefresh = viewModel::refresh, onCancel = viewModel::cancel, onTrack = onTrack, onRate = onRate, onReport = onReport)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () -> Unit, onRefresh: () -> Unit,
-    onCancel: () -> Unit = {}, onConfirmReceived: () -> Unit = {},
-    trackingState: BuyerTrackingUiState? = null, onTrackingRefresh: () -> Unit = {}) {
+    onCancel: () -> Unit = {},
+    onTrack: (String) -> Unit = {}, onRate: (String) -> Unit = {},
+    onReport: (String, String, String?) -> Unit = { _, _, _ -> }) {
     val detail = state.detail
     var confirmCancellation by remember { mutableStateOf(false) }
-    var confirmDelivery by remember { mutableStateOf(false) }
     if (confirmCancellation) AlertDialog(onDismissRequest = { confirmCancellation = false },
         title = { Text("Cancelar pedido") },
         text = { Text("¿Confirmas que deseas cancelar este pedido?") },
         confirmButton = { TextButton(onClick = { confirmCancellation = false; onCancel() }) { Text("Confirmar") } },
         dismissButton = { TextButton(onClick = { confirmCancellation = false }) { Text("Volver") } })
-    if (confirmDelivery) AlertDialog(onDismissRequest = { confirmDelivery = false },
-        title = { Text("Confirmar recepción") },
-        text = { Text("Esta simulación registra la entrega y el pago en efectivo. No se realiza ningún cobro real.") },
-        confirmButton = { TextButton(onClick = { confirmDelivery = false; onConfirmReceived() }) { Text("Confirmar") } },
-        dismissButton = { TextButton(onClick = { confirmDelivery = false }) { Text("Volver") } })
     Scaffold(containerColor = ChaskiBackground, topBar = {
         ChaskiAppBar(title = detail?.let { "Pedido #${shortOrderId(it.summary.orderId)}" } ?: "Detalle del pedido", onBackClick = onBack)
     }) { padding ->
@@ -97,8 +79,8 @@ internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () 
                     "Por seguridad, cerramos la vista al cambiar de cuenta o cerrar sesión.")
                 state.notFound -> OrdersMessage(Icons.Filled.SearchOff, "No encontramos este pedido",
                     "Puede que no exista o que no pertenezca a esta cuenta.", "Volver a mis pedidos", ChaskiButtonVariant.Outlined, onBack)
-                detail != null -> DetailBody(detail, state.message, state.notice, state.cancelling, state.paying, onRefresh,
-                    { confirmCancellation = true }, { confirmDelivery = true }, trackingState, onTrackingRefresh)
+                detail != null -> DetailBody(detail, state.message, state.notice, state.cancelling, onRefresh,
+                    { confirmCancellation = true }, onTrack, onRate, onReport, state.cancellationOption)
                 state.message != null -> OrdersMessage(Icons.Filled.WifiOff, "No pudimos cargar el pedido", state.message,
                     "Reintentar", ChaskiButtonVariant.Primary, onRefresh)
                 else -> OrdersLoading("Cargando el pedido…")
@@ -108,9 +90,11 @@ internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () 
 }
 
 @Composable
-private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: String?, cancelling: Boolean, paying: Boolean,
-    onRetry: () -> Unit, onCancel: () -> Unit, onConfirmReceived: () -> Unit,
-    trackingState: BuyerTrackingUiState?, onTrackingRefresh: () -> Unit) {
+private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: String?, cancelling: Boolean,
+    onRetry: () -> Unit, onCancel: () -> Unit,
+    onTrack: (String) -> Unit, onRate: (String) -> Unit = {},
+    onReport: (String, String, String?) -> Unit = { _, _, _ -> },
+    cancellationOption: BuyerCancellationOption = buyerCancellationOption(detail.summary.status, detail.summary.deliveryOutcome)) {
     val summary = detail.summary
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(ChaskiDimens.SpacingLg),
         verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd)) {
@@ -136,7 +120,29 @@ private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: Strin
                 }
             }
         }
-        if (trackingState != null) item("tracking") { BuyerTrackingCard(trackingState, onTrackingRefresh) }
+        // D-A1/D-A7: summary only; live tracking (map, ETA, rider) lives in its own screen with the real orderId.
+        if (summary.status in setOf("PENDING_CONFIRMATION", "PREPARING", "READY_FOR_PICKUP", "IN_DELIVERY"))
+            item("track") { ChaskiButton("Seguir pedido", onClick = { onTrack(summary.orderId) }) }
+        // HU27: the rating screen asks the server for eligibility (window, already rated); here only COMPLETED opens it.
+        // HU26: report or consult incidents; the server decides type/window, the screen only offers the valid ones.
+        // HU18: fuera de PENDING_CONFIRMATION no hay cancelación; se explica y se ofrece HU26 si su matriz lo permite.
+        when (cancellationOption) {
+            BuyerCancellationOption.Cancellable ->
+                item("report") { ChaskiButton("Reportar un problema o ver incidencias", onClick = {
+                    onReport(summary.orderId, summary.status, summary.deliveryOutcome) }, variant = ChaskiButtonVariant.Outlined) }
+            BuyerCancellationOption.ReportInstead -> item("not-cancellable") {
+                DetailCard {
+                    Text("Este pedido ya no se puede cancelar", style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold, color = ChaskiTextPrimary)
+                    ChaskiButton("Reportar un problema", onClick = {
+                        onReport(summary.orderId, summary.status, summary.deliveryOutcome) }, variant = ChaskiButtonVariant.Outlined)
+                }
+            }
+            BuyerCancellationOption.None -> Unit
+        }
+        if (summary.status == "COMPLETED")
+            item("rate") { ChaskiButton("Valorar o ver valoración", onClick = { onRate(summary.orderId) },
+                variant = ChaskiButtonVariant.Outlined) }
         if (notice != null) item("notice") { DetailCard { Text(notice, color = ChaskiTextPrimary) } }
         if (summary.status == "PENDING_CONFIRMATION")
             item("cancel-action") {
@@ -241,10 +247,6 @@ private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: Strin
                 buyerExcessText(detail.paymentExcess)?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = ChaskiTextPrimary)
                 }
-                Text("No se realiza ningún cobro real.", style = MaterialTheme.typography.bodySmall, color = ChaskiTextTertiary)
-                if (summary.status == "IN_DELIVERY" && trackingState?.tracking?.stage == "AT_CUSTOMER")
-                    ChaskiButton(if (paying) "Confirmando…" else "Pedido recibido y efectivo entregado",
-                        onClick = onConfirmReceived, enabled = !paying, variant = ChaskiButtonVariant.Primary)
             }
         }
     }

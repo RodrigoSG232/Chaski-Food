@@ -32,7 +32,7 @@ data class StoreOrdersUiState(val context:StoreOrdersContext?=null,val loading:B
     val riderChangedOrderIds:Set<String> = emptySet())
 
 @HiltViewModel
-class StoreOrdersViewModel @Inject constructor(private val repository:StoreOrdersRepository,savedState:SavedStateHandle):ViewModel() {
+class StoreOrdersViewModel @Inject constructor(private val repository:StoreOrdersRepository,private val savedState:SavedStateHandle):ViewModel() {
     private val mutable=MutableStateFlow(StoreOrdersUiState())
     val state=mutable.asStateFlow()
     private var context:StoreOrdersContext?=null
@@ -44,7 +44,21 @@ class StoreOrdersViewModel @Inject constructor(private val repository:StoreOrder
     /** Last assignment seen per ready order, to tell the store that the rider changed. */
     private val seenAssignments=mutableMapOf<String,String?>()
     private val target=runCatching {StoreOrdersTarget(requireNotNull(savedState["businessId"]),requireNotNull(savedState["storeId"]))}.getOrNull()
+    /**
+     * D-D5 (HU20): an unconfirmed extension survives the recreation of this screen (configuration change, or process death
+     * while the task is kept) so its retry reuses the SAME operationId, minutes and revision. It is never sent
+     * automatically: the responsible person retries or discards it. Restored only into this same store's context.
+     */
+    private var restoredExtension:PendingPreparationExtension?=readPendingExtension()
+    private fun readPendingExtension():PendingPreparationExtension?=savedState.get<ArrayList<String>>(PENDING_EXTENSION)?.let{v->
+        runCatching{PendingPreparationExtension(v[0],PreparationExtension(v[1],v[2].toInt(),v[3].toLong()))}.getOrNull()}
+    private fun writePendingExtension(pending:PendingPreparationExtension?){
+        if(pending==null){ if(restoredExtension==null)savedState.remove<ArrayList<String>>(PENDING_EXTENSION); return }
+        savedState[PENDING_EXTENSION]=arrayListOf(pending.orderId,pending.extension.operationId,
+            pending.extension.additionalMinutes.toString(),pending.extension.expectedEstimateRevision.toString())
+    }
     init {
+        viewModelScope.launch{ mutable.map{it.pendingExtension}.distinctUntilChanged().collect(::writePendingExtension) }
         if(target==null)mutable.value=StoreOrdersUiState(loading=false,accessDenied=true,message="El local no es válido.")
         else viewModelScope.launch {
             repository.observeAuthorization(target).catch { e->if(e is CancellationException)throw e;emit(StoreOrdersAuthorization.Unavailable) }.collect { auth->
@@ -53,7 +67,8 @@ class StoreOrdersViewModel @Inject constructor(private val repository:StoreOrder
                 if(next!=null && next==context)return@collect
                 job?.cancel();decisionJob?.cancel();request++;context=next
                 mutable.value=when(checked){
-                    is StoreOrdersAuthorization.Allowed->StoreOrdersUiState(context=checked.context)
+                    is StoreOrdersAuthorization.Allowed->StoreOrdersUiState(context=checked.context,
+                        pendingExtension=restoredExtension.also{restoredExtension=null})
                     StoreOrdersAuthorization.Verifying->StoreOrdersUiState()
                     StoreOrdersAuthorization.SignedOut->StoreOrdersUiState(loading=false,accessDenied=true,message="Inicia sesión para consultar los pedidos.")
                     StoreOrdersAuthorization.Denied->StoreOrdersUiState(loading=false,accessDenied=true,message="Tu acceso a este local ya no está autorizado.")
@@ -106,33 +121,6 @@ class StoreOrdersViewModel @Inject constructor(private val repository:StoreOrder
                     context=null;mutable.value=StoreOrdersUiState(loading=false,accessDenied=true,message="Tu autorización cambió.")}
                 MarkOrderReadyResult.Unavailable->mutable.update{it.copy(respondingOrderId=null,
                     message="No pudimos marcar el pedido como listo. Inténtalo nuevamente.")}
-            }
-        }
-    }
-    fun simulatePickup(orderId:String)=simulateDelivery(orderId,true)
-    fun simulateArrival(orderId:String)=simulateDelivery(orderId,false)
-    private fun simulateDelivery(orderId:String,pickup:Boolean){
-        val expected=usableContext()?:return
-        if(decisionJob?.isActive==true || mutable.value.respondingOrderId!=null ||
-            mutable.value.orders.none{it.orderId==orderId &&
-                (if(pickup)it.status==OrderStatus.READY_FOR_PICKUP
-                else it.status==OrderStatus.IN_DELIVERY&&it.simulationStage=="ON_THE_WAY")})return
-        val ticket=request
-        mutable.update{it.copy(respondingOrderId=orderId,message=null)}
-        decisionJob=viewModelScope.launch{
-            val result=try{if(pickup)repository.simulatePickup(expected,orderId)else repository.simulateArrival(expected,orderId)}
-                catch(e:CancellationException){throw e}catch(_:Exception){SimulatedStoreDeliveryResult.Unavailable}
-            currentCoroutineContext().ensureActive()
-            if(ticket!=request||context!=expected)return@launch
-            when(result){
-                SimulatedStoreDeliveryResult.Updated->{mutable.update{it.copy(respondingOrderId=null)};fetch(expected,null)}
-                SimulatedStoreDeliveryResult.StateChanged,SimulatedStoreDeliveryResult.NotFound->
-                    mutable.update{it.copy(respondingOrderId=null,message="El pedido cambió. Actualiza la bandeja.")}
-                SimulatedStoreDeliveryResult.AccessDenied,SimulatedStoreDeliveryResult.AuthenticationRequired,
-                SimulatedStoreDeliveryResult.StaleContext->{context=null;mutable.value=StoreOrdersUiState(loading=false,
-                    accessDenied=true,message="Tu autorización cambió.")}
-                SimulatedStoreDeliveryResult.Unavailable->mutable.update{it.copy(respondingOrderId=null,
-                    message="No pudimos registrar la simulación. Inténtalo nuevamente.")}
             }
         }
     }
@@ -342,3 +330,5 @@ class StoreOrdersViewModel @Inject constructor(private val repository:StoreOrder
         }
     }
 }
+
+private const val PENDING_EXTENSION="pending_preparation_extension_v1"

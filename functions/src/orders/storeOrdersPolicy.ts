@@ -98,16 +98,13 @@ export function projectStoreOrder(id:string,data:Record<string,any>,status:Store
     if(ready&&(!(data.readyAt instanceof Timestamp)||typeof data.pickupCode!=="string"||!/^\d{4}$/.test(data.pickupCode)))throw new Error();
     const estimateRevision=status!=="IN_DELIVERY" ? optionalCounter(data.estimateRevision) : 0;
     const preparationExtendedMinutes=status!=="IN_DELIVERY" ? optionalCounter(data.preparationExtendedMinutes) : 0;
-    const simulationStage=status==="IN_DELIVERY" ? data.fulfillmentSimulation?.stage ?? null : null;
-    if(simulationStage!==null && !["ON_THE_WAY","AT_CUSTOMER"].includes(simulationStage))throw new Error();
     return {orderId:id,createdAtEpochMillis:core.createdAtEpochMillis,status,items:core.items,
       subtotalMinor:core.subtotalMinor,deliveryFeeMinor:core.deliveryFeeMinor,tipMinor:core.tipMinor,totalMinor:core.totalMinor,currency:core.currency,
       paymentMethod:core.paymentMethod,
-      // E4 (additive): what the rider must still collect; a PAID order (legacy prepaid or collected) owes nothing.
+      // E4 (additive): what the rider must still collect; a PAID (collected) order owes nothing.
       ...storePayment(data,core.totalMinor),
       ...(status!=="IN_DELIVERY"?{estimatedPreparationMinutes:data.estimatedPreparationMinutes,
         estimatedReadyAtEpochMillis:data.estimatedReadyAt.toMillis(),estimateRevision,preparationExtendedMinutes}:{}),
-      ...(status==="IN_DELIVERY"?{simulationStage}:{}),
       // E5.2: the pickup code is never sent to the store; the rider dictates it (verification endpoint).
       ...(ready?{readyAtEpochMillis:data.readyAt.toMillis(),pickup:storePickupView(data)}:{})};
   }catch{throw new OrderHttpError("DATA_INCONSISTENT",503,true);}

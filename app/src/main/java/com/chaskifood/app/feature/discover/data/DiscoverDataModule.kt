@@ -1,6 +1,5 @@
 package com.chaskifood.app.feature.discover.data
 
-import com.chaskifood.app.feature.discover.domain.DiscoverRepository
 import com.chaskifood.app.feature.discover.domain.AvailableStoresRepository
 import dagger.Binds
 import dagger.Module
@@ -17,10 +16,4 @@ abstract class DiscoverDataModule {
     abstract fun bindAvailableStoresRepository(
         impl: FirebaseAvailableStoresRepository,
     ): AvailableStoresRepository
-
-    @Binds
-    @Singleton
-    abstract fun bindDiscoverRepository(
-        impl: FakeDiscoverRepository,
-    ): DiscoverRepository
 }

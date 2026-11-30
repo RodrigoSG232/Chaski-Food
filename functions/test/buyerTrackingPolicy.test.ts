@@ -18,9 +18,42 @@ test("tracking exposes a strict buyer projection and the Rider ETA", () => {
   assert.equal(view.estimatedArrivalAtEpochMillis, now + 600_000);
   assert.equal(view.position?.latitude, -12.1);
   assert.deepEqual(Object.keys(view).sort(), ["contractVersion", "orderId", "status", "stage", "assigned", "riderName",
-    "deliveryOutcome", "position", "estimatedArrivalAtEpochMillis", "serverTimeEpochMillis"].sort());
+    "deliveryOutcome", "position", "estimatedArrivalAtEpochMillis", "serverTimeEpochMillis", "storeLocation", "destinationLocation", "payment"].sort());
   assert.equal(JSON.stringify(view).includes("PRIVATE"), false);
   assert.equal(JSON.stringify(view).includes("riderId"), false);
+});
+
+test("HU23 D-A2: store and destination come from the order snapshots; missing or invalid points are null", () => {
+  const withPoints = { ...order, pickupSnapshot: { addressText: "Local", location: { latitude: -12.05, longitude: -77.03 } },
+    dropoffSnapshot: { addressText: "Casa", location: { latitude: -12.09, longitude: -77.05 }, reference: "PRIVATE_REF" } };
+  const view = projectBuyerTracking(id, withPoints, now);
+  assert.deepEqual(view.storeLocation, { latitude: -12.05, longitude: -77.03 });
+  assert.deepEqual(view.destinationLocation, { latitude: -12.09, longitude: -77.05 });
+  assert.equal(JSON.stringify(view).includes("PRIVATE"), false);
+  const bad = projectBuyerTracking(id, { ...withPoints, pickupSnapshot: { location: { latitude: 120, longitude: 0 } },
+    dropoffSnapshot: { addressText: "Casa" } }, now);
+  assert.equal(bad.storeLocation, null); assert.equal(bad.destinationLocation, null);
+  // Points are fixed order data: shown before pickup too, unlike the rider position.
+  const ready = projectBuyerTracking(id, { ...withPoints, status: "READY_FOR_PICKUP", riderIntegration: null, riderTracking: undefined }, now);
+  assert.notEqual(ready.storeLocation, null); assert.equal(ready.position, null);
+});
+
+test("HU23: payment summary reuses the detail rules and never invents a registered payment", () => {
+  const cash = { ...order, paymentMethod: "CASH_ON_DELIVERY", paymentStatus: "PENDING", totalMinor: 4680, currency: "PEN" };
+  assert.deepEqual(projectBuyerTracking(id, cash, now).payment,
+    { method: "CASH_ON_DELIVERY", status: "PENDING", totalMinor: 4680, currency: "PEN", source: null, review: null, excess: null });
+  const paid = projectBuyerTracking(id, { ...cash, status: "COMPLETED", paymentStatus: "PAID", paymentCollection: { source: "RIDER" },
+    riderIntegration: { ...integration, deliveryOutcome: "SUCCESS" } }, now).payment;
+  assert.equal(paid?.status, "PAID"); assert.equal(paid?.source, "RIDER");
+  // Delivered but the collection differs: still PENDING and under review (never shown as paid).
+  const review = projectBuyerTracking(id, { ...cash, status: "COMPLETED", collectionReview: { status: "OPEN" },
+    riderIntegration: { ...integration, deliveryOutcome: "SUCCESS" } }, now).payment;
+  assert.equal(review?.status, "PENDING"); assert.equal(review?.review, "OPEN");
+  const excess = projectBuyerTracking(id, { ...cash, status: "COMPLETED", paymentStatus: "PAID", paymentCollection: { source: "RECONCILED" },
+    collectionReview: { status: "RESOLVED", resolution: { outcome: "FULLY_COLLECTED", excessMinor: 300, excessStatus: "PENDING_REFUND" } },
+    riderIntegration: { ...integration, deliveryOutcome: "SUCCESS" } }, now).payment;
+  assert.deepEqual(excess?.excess, { amountMinor: 300, status: "PENDING_REFUND" });
+  assert.equal(projectBuyerTracking(id, { ...cash, paymentMethod: "CARD" }, now).payment, null);
 });
 
 test("no assignment, pre-pickup and terminal orders never expose GPS or ETA", () => {
@@ -56,11 +89,7 @@ test("optional ETA preserves old Rider payloads and validates the proposed exten
     assert.throws(() => parseRiderTracking({ ...body, estimatedArrivalAt: bad }));
 });
 
-test("la entrega simulada muestra etapa sin inventar ubicación ni Rider",()=>{
-  const simulated=projectBuyerTracking(id,{schemaVersion:1,orderId:id,status:"IN_DELIVERY",
-    fulfillmentSimulation:{stage:"AT_CUSTOMER"}},now);
-  assert.equal(simulated.stage,"AT_CUSTOMER");
-  assert.equal(simulated.assigned,false);
-  assert.equal(simulated.position,null);
-  assert.equal(simulated.riderName,null);
+test("un pedido en reparto sin asignación Rider (p. ej. un dato de la antigua simulación) es inconsistente",()=>{
+  assert.throws(()=>projectBuyerTracking(id,{schemaVersion:1,orderId:id,status:"IN_DELIVERY",
+    fulfillmentSimulation:{stage:"AT_CUSTOMER"}},now),/DATA_INCONSISTENT/);
 });

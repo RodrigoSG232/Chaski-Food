@@ -31,7 +31,9 @@ internal class HttpBuyerOrdersRepository @Inject constructor(private val api: Bu
                     BuyerTrackingResult.Loaded(BuyerTracking(body.orderId, body.status, body.stage, body.assigned,
                         body.riderName, body.deliveryOutcome, body.position?.let {
                             BuyerTrackingPosition(it.latitude, it.longitude, it.accuracyMeters, it.recordedAtEpochMillis, it.receivedAtEpochMillis)
-                        }, body.estimatedArrivalAtEpochMillis, body.serverTimeEpochMillis))
+                        }, body.estimatedArrivalAtEpochMillis, body.serverTimeEpochMillis,
+                        body.storeLocation?.let { BuyerMapPoint(it.latitude, it.longitude) },
+                        body.destinationLocation?.let { BuyerMapPoint(it.latitude, it.longitude) }, body.payment?.toDomain()))
                 }
                 404 -> BuyerTrackingResult.NotFound
                 401, 403 -> BuyerTrackingResult.AuthenticationRequired
@@ -95,42 +97,6 @@ internal class HttpBuyerOrdersRepository @Inject constructor(private val api: Bu
             }
         }
 
-    override suspend fun simulatePayment(session: BuyerOrdersSession, orderId: String): SimulatedPaymentResult =
-        guarded(SimulatedPaymentResult.StaleSession, SimulatedPaymentResult.AuthenticationRequired,
-            SimulatedPaymentResult.Unavailable, session) { bearer ->
-            if (!orderId.matches(Regex("[0-9a-f]{64}"))) return@guarded SimulatedPaymentResult.NotFound
-            val response = api.simulatePayment(bearer, orderId)
-            if (!isCurrent(session)) return@guarded SimulatedPaymentResult.StaleSession
-            when (response.code()) {
-                200 -> {
-                    val body = requireNotNull(response.body())
-                    require(body.contractVersion == 1 && body.outcome == "PAID" && body.paymentStatus == "PAID")
-                    SimulatedPaymentResult.Paid
-                }
-                409 -> SimulatedPaymentResult.NotAllowed
-                404 -> SimulatedPaymentResult.NotFound
-                401 -> SimulatedPaymentResult.AuthenticationRequired
-                else -> SimulatedPaymentResult.Unavailable
-            }
-        }
-
-    override suspend fun confirmReceived(session:BuyerOrdersSession,orderId:String):ConfirmReceivedResult =
-        guarded(ConfirmReceivedResult.StaleSession,ConfirmReceivedResult.AuthenticationRequired,
-            ConfirmReceivedResult.Unavailable,session){bearer->
-            if(!orderId.matches(Regex("[0-9a-f]{64}")))return@guarded ConfirmReceivedResult.NotFound
-            val response=api.confirmReceived(bearer,orderId)
-            if(!isCurrent(session))return@guarded ConfirmReceivedResult.StaleSession
-            when(response.code()){
-                200->{val body=requireNotNull(response.body());require(body.contractVersion==1&&
-                    body.outcome in setOf("COMPLETED","UNCHANGED")&&body.status=="COMPLETED"&&body.paymentStatus=="PAID")
-                    ConfirmReceivedResult.Completed}
-                409->ConfirmReceivedResult.NotAllowed
-                404->ConfirmReceivedResult.NotFound
-                401->ConfirmReceivedResult.AuthenticationRequired
-                else->ConfirmReceivedResult.Unavailable
-            }
-        }
-
     /** Token por sesión, timeout y traducción de fallos; un contrato inesperado nunca se presenta como dato válido. */
     private suspend fun <T> guarded(stale: T, auth: T, unavailable: T, session: BuyerOrdersSession, call: suspend (String) -> T): T {
         if (!isCurrent(session)) return stale
@@ -166,7 +132,7 @@ private fun BuyerOrderDetailResponse.toDomain(): BuyerOrderDetail {
         estimatedPreparationMinutes,estimatedReadyAtEpochMillis,OrderPaymentStatus.valueOf(paymentStatus),
         rejection = if (status == "REJECTED") rejectionOf(rejectionReason, rejectionExplanation) else null,
         preparationExtendedMinutes = if (estimatedReadyAtEpochMillis != null) preparationExtendedMinutes else 0,
-        paymentSource = paymentSource?.let { BuyerPaymentSource.valueOf(it) }, paymentInReview = paymentReview == "OPEN",
+        paymentSource = paymentSource?.let { s -> BuyerPaymentSource.entries.firstOrNull { it.name == s } }, paymentInReview = paymentReview == "OPEN",
         paymentIncomplete = paymentReview == "INCOMPLETE",
         // Tolerant: an unknown excess status never breaks the order detail; it is simply not shown.
         paymentExcess = paymentExcess?.let { e -> BuyerExcessStatus.entries.firstOrNull { it.name == e.status }
@@ -180,4 +146,15 @@ private fun rejectionOf(rawReason: String?, rawExplanation: String?): BuyerOrder
         reason == StoreOrderRejectionReason.OTHER && it.length in 3..300 && runCatching { orderText(it) }.isSuccess
     }
     return BuyerOrderRejection(reason, explanation)
+}
+
+/** Tolerant on purpose: an unknown method, status or currency yields null (neutral summary), never a wrong payment text. */
+private fun BuyerTrackingPaymentResponse.toDomain(): BuyerTrackingPayment? {
+    val method = OrderPaymentMethod.entries.firstOrNull { it.name == method } ?: return null
+    val status = OrderPaymentStatus.entries.firstOrNull { it.name == status } ?: return null
+    if (currency != "PEN" || totalMinor <= 0) return null
+    return BuyerTrackingPayment(method, status, totalMinor, source?.let { s -> BuyerPaymentSource.entries.firstOrNull { it.name == s } },
+        inReview = review == "OPEN", incomplete = review == "INCOMPLETE",
+        excess = excess?.let { e -> BuyerExcessStatus.entries.firstOrNull { it.name == e.status }
+            ?.takeIf { e.amountMinor > 0 }?.let { BuyerPaymentExcess(e.amountMinor, it) } })
 }

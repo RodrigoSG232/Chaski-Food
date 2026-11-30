@@ -172,7 +172,7 @@ class CommercialHomeScreenTest {
             ChaskiTheme {AuthorizationPanelContent(panel)}
         }
         val titles=listOf("Verificando permisos","No pudimos comprobar tus permisos","Sin conexión","Conflicto de autorizaciones",
-            "Reconciliación pendiente","Permisos no disponibles","Cambio de cuenta","Contexto no disponible")
+            "Reconciliación pendiente","Verifica tu correo para operar tus locales","Permisos no disponibles","Cambio de cuenta","Contexto no disponible")
         AuthorizationPanel.entries.forEachIndexed {index,panel ->
             compose.runOnIdle {show(panel)}
             compose.onNodeWithText(titles[index]).assertIsDisplayed()

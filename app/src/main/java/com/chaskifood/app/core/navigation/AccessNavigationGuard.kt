@@ -25,21 +25,15 @@ internal class AccessDestinationOwner(private val entry: NavBackStackEntry) : Vi
 }
 
 
-/** Conserva el ámbito mientras el destino esté en back stack; no lo pierde por un refresco temporal. */
+/** Conserva el ámbito mientras el destino esté en back stack; no lo pierde por un refresco temporal ni por pasar
+ * a segundo plano (A2). Se limpia al cambiar la identidad o las capacidades autorizadas (revocación incluida) y al
+ * salir definitivamente del destino. Conservar el estado no prolonga cotizaciones: el backend las revalida. */
 internal class AccessDestinationCache : ViewModel() {
     private var stamp: Any? = null
     private var owner: AccessDestinationOwner? = null
-    private var lifecycle: Lifecycle? = null
-    private val observer = LifecycleEventObserver { _, event ->
-        if (event == Lifecycle.Event.ON_STOP) owner?.viewModelStore?.clear()
-    }
     var version = 0
         private set
     fun prepare(entry: NavBackStackEntry, next: Any): AccessDestinationOwner {
-        if (lifecycle == null) {
-            lifecycle = entry.lifecycle
-            entry.lifecycle.addObserver(observer)
-        }
         if (stamp != next) {
             owner?.viewModelStore?.clear()
             owner = AccessDestinationOwner(entry)
@@ -49,7 +43,6 @@ internal class AccessDestinationCache : ViewModel() {
         return checkNotNull(owner)
     }
     override fun onCleared() {
-        lifecycle?.removeObserver(observer)
         owner?.viewModelStore?.clear()
     }
 }
@@ -155,7 +148,22 @@ internal fun RestrictedAccess(state: AccessContextState, access: AccessNavigatio
     val panel = if (state.phase == AccessContextPhase.ERROR && connectivity.activeNetwork == null)
         AuthorizationPanel.OFFLINE else authorizationPanel(state)
     // La navegación a inicio de sesión la hace AccessNavigationEvents al observar SIGNED_OUT.
+    val needsVerification = panel == AuthorizationPanel.EMAIL_VERIFICATION || panel == AuthorizationPanel.RECONCILIATION
+    val verificationModel: com.chaskifood.app.feature.auth.presentation.EmailVerificationViewModel? =
+        if (needsVerification) androidx.hilt.navigation.compose.hiltViewModel() else null
+    val verification = verificationModel?.uiState?.collectAsStateWithLifecycle()?.value
+    // Countdown for the 60 s resend cooldown, ticking only while a cooldown is active.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(verification?.resendAvailableAtMillis) {
+        while ((verification?.resendAvailableAtMillis ?: 0L) > System.currentTimeMillis()) {
+            now = System.currentTimeMillis(); kotlinx.coroutines.delay(1_000)
+        }
+        now = System.currentTimeMillis()
+    }
+    // A confirmed verification refreshes the shared access context: the backend decides the new permissions.
+    LaunchedEffect(verification?.verified) { if (verification?.verified == true) access.retry() }
     AuthorizationPanelContent(panel, onRetry = { access.retry() }, onSignOut = state.origin.session?.let {
         { access.signOut { protected -> com.chaskifood.app.feature.profile.presentation.ProfileViewModel.warnIfUnprotected(context, protected) } }
-    })
+    }, verification = verification, onResendVerification = { verificationModel?.resend() },
+        onConfirmVerified = { verificationModel?.confirmVerified() }, nowMillis = now)
 }

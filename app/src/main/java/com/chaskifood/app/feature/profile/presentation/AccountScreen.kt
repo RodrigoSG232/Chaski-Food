@@ -23,14 +23,11 @@ import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.GppMaybe
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Store
@@ -43,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -73,10 +71,7 @@ import com.chaskifood.app.ui.theme.ChaskiTextPrimary
 fun AccountScreen(
     onOpenProfileInfo: () -> Unit,
     onOpenSecurity: () -> Unit,
-    onOpenPaymentMethods: () -> Unit,
     onOpenLocations: () -> Unit,
-    onOpenSocialAccounts: () -> Unit,
-    onOpenReferral: () -> Unit,
     onRecoverPurchase: () -> Unit = {},
     onOpenMyPurchases: () -> Unit = {},
     onOpenBusiness: () -> Unit = {},
@@ -88,24 +83,37 @@ fun AccountScreen(
     onOpenAdminAuditLog: () -> Unit = {},
     onOpenAdminPickupIncidents: () -> Unit = {},
     onOpenAdminCollectionReviews: () -> Unit = {},
+    onOpenAdminOrderIncidents: () -> Unit = {},
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: ProfileViewModel = hiltViewModel(),
+    verificationModel: com.chaskifood.app.feature.auth.presentation.EmailVerificationViewModel = hiltViewModel(),
 ) {
     val authorize = LocalProtectedAction.current
+    val verification by verificationModel.uiState.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
 
     val access = LocalNavigationAccess.current
     val observed = access?.states?.collectAsStateWithLifecycle()?.value
     val resolved = access?.current()?.takeIf { it.origin == observed?.origin }?.resolution as? AccessResolution.Resolved
+    var unsent by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<Int?>(null) }
+    unsent?.let { count ->
+        UnsentRatingsDialog(count, onDismiss = { unsent = null }) {
+            unsent = null
+            authorize { viewModel.signOut { protected -> ProfileViewModel.warnIfUnprotected(context, protected); onSignOut() } }
+        }
+    }
     AccountContent(currentUser, if (access == null) currentUser?.isAdmin == true else resolved?.identity?.isAdmin == true,
         resolved?.experience ?: CommercialExperience.CLIENT,
-        onOpenProfileInfo, onOpenSecurity, onOpenPaymentMethods, onOpenLocations, onOpenSocialAccounts, onOpenReferral,
+        onOpenProfileInfo, onOpenSecurity, onOpenLocations,
         onOpenBusiness, onOpenStoreOperations, onOpenManageCatalog, onOpenStoreProductConfiguration,
         onOpenAdminReview, onOpenAdminSupervision, onOpenAdminAuditLog,
-        { authorize { viewModel.signOut { protected -> ProfileViewModel.warnIfUnprotected(context, protected); onSignOut() } } },
-        modifier, onRecoverPurchase, onOpenMyPurchases, onOpenAdminPickupIncidents, onOpenAdminCollectionReviews)
+        { authorize { viewModel.checkBeforeSignOut(warn = { unsent = it }) {
+            viewModel.signOut { protected -> ProfileViewModel.warnIfUnprotected(context, protected); onSignOut() } } } },
+        modifier, onRecoverPurchase, onOpenMyPurchases, onOpenAdminPickupIncidents, onOpenAdminCollectionReviews,
+        onOpenAdminOrderIncidents = onOpenAdminOrderIncidents,
+        verification = verification, onResendVerification = verificationModel::resend, onConfirmVerified = verificationModel::confirmVerified)
 }
 
 @Composable
@@ -114,8 +122,7 @@ internal fun AccountContent(
     verifiedAdmin: Boolean = false,
     experience: CommercialExperience = CommercialExperience.CLIENT,
     onOpenProfileInfo: () -> Unit = {}, onOpenSecurity: () -> Unit = {},
-    onOpenPaymentMethods: () -> Unit = {}, onOpenLocations: () -> Unit = {},
-    onOpenSocialAccounts: () -> Unit = {}, onOpenReferral: () -> Unit = {},
+    onOpenLocations: () -> Unit = {},
     onOpenBusiness: () -> Unit = {}, onOpenStoreOperations: () -> Unit = {},
     onOpenManageCatalog: () -> Unit = {}, onOpenStoreProductConfiguration: () -> Unit = {},
     onOpenAdminReview: () -> Unit = {}, onOpenAdminSupervision: () -> Unit = {}, onOpenAdminAuditLog: () -> Unit = {},
@@ -124,6 +131,10 @@ internal fun AccountContent(
     onOpenMyPurchases: () -> Unit = {},
     onOpenAdminPickupIncidents: () -> Unit = {},
     onOpenAdminCollectionReviews: () -> Unit = {},
+    onOpenAdminOrderIncidents: () -> Unit = {},
+    verification: com.chaskifood.app.feature.auth.presentation.EmailVerificationUiState? = null,
+    onResendVerification: () -> Unit = {},
+    onConfirmVerified: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -154,6 +165,17 @@ internal fun AccountContent(
 
         // SECCIÓN PERFIL
         SectionHeader(title = stringResource(R.string.section_profile))
+        // HU34 (Pencil NREZQ «Cuenta · estado del correo»): only accounts with an unverified email see this block.
+        if (currentUser != null && !currentUser.email.isNullOrBlank() && !currentUser.emailVerified && verification?.verified != true) {
+            Text("Tu correo aún no está verificado. Verifícalo para recibir los accesos comerciales que te asignen.",
+                style = MaterialTheme.typography.bodySmall, color = ChaskiTextMuted)
+            verification?.message?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                color = if (verification.error) MaterialTheme.colorScheme.error else ChaskiTextMuted) }
+            androidx.compose.foundation.layout.Row {
+                androidx.compose.material3.TextButton(onClick = onResendVerification, enabled = verification?.busy != true) { Text("Reenviar verificación") }
+                androidx.compose.material3.TextButton(onClick = onConfirmVerified, enabled = verification?.busy != true) { Text("Ya verifiqué") }
+            }
+        }
 
         AccountMenuItem(
             icon = Icons.Filled.Person,
@@ -231,6 +253,15 @@ internal fun AccountContent(
                 titleColor = ChaskiAdminAccent,
                 onClick = onOpenAdminCollectionReviews,
             )
+
+            // HU26: general order incidents (buyer/store reports and automatic failed deliveries).
+            AccountMenuItem(
+                icon = Icons.Filled.GppMaybe,
+                title = "Incidencias de pedidos",
+                subtitle = "Revisar, resolver o desestimar reportes con evidencias",
+                titleColor = ChaskiAdminAccent,
+                onClick = onOpenAdminOrderIncidents,
+            )
         }
 
         AccountMenuItem(
@@ -241,31 +272,10 @@ internal fun AccountContent(
         )
 
         AccountMenuItem(
-            icon = Icons.Filled.CreditCard,
-            title = stringResource(R.string.payment_methods_title),
-            subtitle = stringResource(R.string.feature_pending),
-            onClick = onOpenPaymentMethods,
-        )
-
-        AccountMenuItem(
             icon = Icons.Filled.Place,
             title = stringResource(R.string.location_title),
             subtitle = stringResource(R.string.location_subtitle),
             onClick = onOpenLocations,
-        )
-
-        AccountMenuItem(
-            icon = Icons.Filled.PersonAdd,
-            title = "Agregar cuentas sociales",
-            subtitle = stringResource(R.string.feature_pending),
-            onClick = onOpenSocialAccounts,
-        )
-
-        AccountMenuItem(
-            icon = Icons.Filled.People,
-            title = "Referir a tus amigos",
-            subtitle = stringResource(R.string.feature_pending),
-            onClick = onOpenReferral,
         )
 
         HorizontalDivider(
@@ -406,4 +416,15 @@ private fun AccountMenuItem(
 @Preview(showBackground = true, widthDp = 320, heightDp = 800, fontScale = 1.3f)
 @Composable private fun AccountCommercialAdminPreview() {
     ChaskiTheme { AccountContent(verifiedAdmin = true, experience = CommercialExperience.OWNER) }
+}
+
+/** HU27: an unsent rating is only on this phone; signing out removes it (it may already be stored if a send was in flight). */
+@Composable
+internal fun UnsentRatingsDialog(count: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    androidx.compose.material3.AlertDialog(onDismissRequest = onDismiss,
+        title = { Text("Tienes valoraciones sin enviar") },
+        text = { Text(if (count == 1) "Una valoración todavía no se confirmó. Si cierras sesión, se descartará de este teléfono."
+            else "$count valoraciones todavía no se confirmaron. Si cierras sesión, se descartarán de este teléfono.") },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onConfirm) { Text("Cerrar sesión") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancelar") } })
 }

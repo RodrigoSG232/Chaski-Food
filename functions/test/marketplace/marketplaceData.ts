@@ -196,7 +196,7 @@ async function populateMarketplace(db: Firestore, auth: Auth, bucket: Marketplac
           price: Number((product.price + storeIndex).toFixed(2)),
           availability: storeIndex === 2 && index % 4 === 0 ? "OUT_OF_STOCK" : "AVAILABLE",
           seedNamespace: MARKETPLACE_NAMESPACE, seedVersion: 1, environment: options.environment,
-          updatedBy: business.id, updatedAt: now,
+          updatedAt: now,
         });
       }));
     }));

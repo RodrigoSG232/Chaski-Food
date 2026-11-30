@@ -214,10 +214,10 @@ test("rejection records a required reason and removes the order from the pending
   assert.equal((await db.doc(`order_events/${buyerNoticeEventId(id,"ORDER_REJECTED",1)}`).get()).get("buyerUid"),"PRIVATE_BUYER");
   assert.equal((await page(f.manager,f.store)).body.orders.some((row:any)=>row.orderId===id),false);
 });
-test("marking a paid order ready creates one buyer notice atomically",async()=>{
+test("marking a cash order ready creates one buyer notice atomically",async()=>{
   const f=await fixture(),id="f1".repeat(32);await seedOrder(f.store,f.owner.uid,id);
   assert.equal((await decide(f.manager,f.store,id,{action:"ACCEPT",estimatedPreparationMinutes:20})).status,200);
-  await db.doc(`food_orders/${id}`).update({paymentStatus:"PAID",paymentSimulation:true,pickupCode:"1234"});
+  await db.doc(`food_orders/${id}`).update({paymentStatus:"PENDING"});
   const send=connectedHttp(app),path=`/stores/${f.store}/orders/${id}/ready-for-pickup`;
   assert.equal((await send(f.manager.token,path,{},"POST")).status,200);
   assert.equal((await send(f.manager.token,path,{},"POST")).status,200);
@@ -306,11 +306,11 @@ test("HU21-A: datos históricos o de pago incoherentes no se marcan listos",asyn
     const r=await send(f.manager.token,readyPath(f.store,id),{},"POST");assert.equal(r.status,status,JSON.stringify(patch));
     assert.equal((await db.doc(`food_orders/${id}`).get()).get("status"),"PREPARING");
   }
+  // The old simulated prepayment is no longer a valid state: it cannot be marked ready.
   const legacy="7e".repeat(32);await seedOrder(f.store,f.owner.uid,legacy);
   await db.doc(`food_orders/${legacy}`).update({status:"PREPARING",paymentStatus:"PAID",paymentSimulation:true,pickupCode:"0042"});
   const r=await send(f.manager.token,readyPath(f.store,legacy),{},"POST");
-  assert.equal(r.status,200);assert.equal("pickupCode" in r.body,false);
-  assert.equal((await db.doc(`food_orders/${legacy}`).get()).get("pickupCode"),"0042");
+  assert.equal(r.status,409);assert.equal((await db.doc(`food_orders/${legacy}`).get()).get("status"),"PREPARING");
 });
 test("HU21-A: la suspensión del negocio o del local no impide terminar pedidos aceptados",async()=>{
   const f=await fixture(),id="7f".repeat(32),other="70".repeat(32),send=connectedHttp(app);
@@ -321,26 +321,20 @@ test("HU21-A: la suspensión del negocio o del local no impide terminar pedidos 
   await db.doc(`stores/${f.store}`).update({status:"SUSPENDED"});
   assert.equal((await send(f.manager.token,readyPath(f.store,other),{},"POST")).status,200);
 });
-test("Food simula recojo, llegada y efectivo solo al confirmar el cliente",async()=>{
+test("las rutas de simulación Food retiradas responden 404 y no mueven el pedido",async()=>{
   const f=await fixture(),id="fd".repeat(32),send=connectedHttp(app);
   await seedOrder(f.store,f.owner.uid,id);
   await db.doc(`food_orders/${id}`).update({buyerUid:f.buyer.uid,paymentStatus:"PENDING"});
   assert.equal((await decide(f.manager,f.store,id,{action:"ACCEPT",estimatedPreparationMinutes:20})).body.status,"PREPARING");
-  const ready=await send(f.manager.token,`/stores/${f.store}/orders/${id}/ready-for-pickup`,{},"POST");
-  assert.equal(ready.status,200);
-  assert.equal((await db.doc(`food_orders/${id}`).get()).get("paymentStatus"),"PENDING");
-  assert.equal((await send(f.buyer.token,`/me/orders/${id}/confirm-received`,{},"POST")).status,409);
-  assert.equal((await send(f.manager.token,`/stores/${f.store}/orders/${id}/simulate-pickup`,{},"POST")).status,200);
-  assert.equal((await page(f.manager,f.store,"?status=IN_DELIVERY")).body.orders[0].simulationStage,"ON_THE_WAY");
-  assert.equal((await send(f.buyer.token,`/me/orders/${id}/confirm-received`,{},"POST")).status,409);
-  assert.equal((await send(f.manager.token,`/stores/${f.store}/orders/${id}/simulate-arrival`,{},"POST")).status,200);
-  assert.equal((await send(f.buyer.token,`/me/orders/${id}/confirm-received`,{},"POST")).status,200);
-  assert.equal((await send(f.buyer.token,`/me/orders/${id}/confirm-received`,{},"POST")).body.outcome,"UNCHANGED");
-  const completed=(await db.doc(`food_orders/${id}`).get()).data()!;
-  assert.equal(completed.status,"COMPLETED");assert.equal(completed.paymentStatus,"PAID");
-  assert.equal(completed.fulfillmentSimulation.outcome,"SUCCESS");
-  assert.equal((await db.doc(`order_events/${buyerNoticeEventId(id,"ORDER_PICKED_UP",1)}`).get()).get("buyerUid"),f.buyer.uid);
-  assert.equal((await db.collection(`food_orders/${id}/payment_history`).get()).size,1);
+  assert.equal((await send(f.manager.token,`/stores/${f.store}/orders/${id}/ready-for-pickup`,{},"POST")).status,200);
+  for(const [token,path] of [[f.manager.token,`/stores/${f.store}/orders/${id}/simulate-pickup`],[f.manager.token,`/stores/${f.store}/orders/${id}/simulate-arrival`],
+    [f.buyer.token,`/me/orders/${id}/confirm-received`],[f.buyer.token,`/me/orders/${id}/simulate-payment`]]){
+    const r=await send(token,path,{},"POST");assert.equal(r.status,404,path);
+  }
+  const order=(await db.doc(`food_orders/${id}`).get()).data()!;
+  assert.equal(order.status,"READY_FOR_PICKUP");assert.equal(order.paymentStatus,"PENDING");assert.equal(order.fulfillmentSimulation,undefined);
+  const readyRow=(await page(f.manager,f.store,"?status=READY_FOR_PICKUP")).body.orders[0];
+  assert.equal("simulationStage" in readyRow,false);
 });
 test("suspension keeps read and rejection but blocks acceptance",async()=>{
   const f=await fixture(),acceptId="ce".repeat(32),rejectId="df".repeat(32);
@@ -420,7 +414,8 @@ test("suspended business/local and paused or closed operation do not revoke a ma
 test("revocation denies the next HTTP request including a previously valid cursor",async()=>{
   const f=await fixture();for(const d of ["d","e"])await seedOrder(f.store,f.owner.uid,d.repeat(64));
   const first=await page(f.manager,f.store,"?pageSize=1");assert.equal(first.status,200);
-  await access.execute(f.owner,{action:"REVOKE",operationId:`revoke-${++n}`,businessId:f.owner.uid,email:f.manager.email,expectedRevision:f.revision});
+  // D-C10: security revocation (urgent): access is lost immediately even with orders waiting for the store.
+  await access.execute(f.owner,{action:"REVOKE",urgent:true,reason:"Revocacion de seguridad (prueba)",operationId:`revoke-${++n}`,businessId:f.owner.uid,email:f.manager.email,expectedRevision:f.revision});
   for(const suffix of ["",`?cursor=${first.body.nextCursor}`]){const r=await page(f.manager,f.store,suffix);assert.equal(r.status,403);assert.equal(r.body.orders,undefined);}
 });
 test("pending email assignment is not authentication or an automatically verified binding",async()=>{
@@ -478,7 +473,7 @@ test("concurrent revocation yields a coherent earlier snapshot or denial; subseq
   const f=await fixture();await seedOrder(f.store,f.owner.uid,"a1".repeat(32));
   const reader=new StoreOrdersReader(db,auth);
   const [read]=await Promise.allSettled([reader.page(f.manager,f.store,{}),access.execute(f.owner,
-    {action:"REVOKE",operationId:`parallel-${++n}`,businessId:f.owner.uid,email:f.manager.email,expectedRevision:f.revision})]);
+    {action:"REVOKE",urgent:true,reason:"Revocacion de seguridad (prueba)",operationId:`parallel-${++n}`,businessId:f.owner.uid,email:f.manager.email,expectedRevision:f.revision})]);
   if(read.status==="fulfilled"){assert.equal(read.value.storeId,f.store);assert.equal(JSON.stringify(read.value).includes("PRIVATE"),false);}
   assert.equal((await page(f.manager,f.store)).status,403);
 });
@@ -616,54 +611,3 @@ test("E2: five wrong codes lock the order (also concurrently); the lock survives
   assert.equal((await rider(`orders/${id}`)).body.order.pickupCode,after.pickupCode);
   assert.equal((await send(f.manager.token,verifyPath(f.store,id),attempt(after.pickupCode,2),"POST")).body.outcome,"VERIFIED");
 });
-
-// ---- E5.1: Food simulations never move a Rider-managed order (server-side, inside the transaction)
-const simulate=(send:ReturnType<typeof connectedHttp>,f:Awaited<ReturnType<typeof fixture>>,id:string,step:"pickup"|"arrival")=>
-  send(f.manager.token,`/stores/${f.store}/orders/${id}/simulate-${step}`,{},"POST");
-test("E5.1: assigned, released, verified and locked orders cannot be simulated; untouched orders still can (LOCAL lab)",async()=>{
-  const f=await fixture(),send=connectedHttp(app);
-  const assigned="d1".repeat(32);await readyAssigned(f,assigned);
-  const r1=await simulate(send,f,assigned,"pickup");assert.equal(r1.status,409);assert.equal(r1.body.error,"RIDER_MANAGED");
-  const released="d2".repeat(32);await readyAssigned(f,released);
-  assert.equal((await rider("rider-events","POST",hu23Event(released,"ASSIGNMENT_RELEASED",2))).status,200);
-  assert.equal((await simulate(send,f,released,"pickup")).body.error,"RIDER_MANAGED");
-  const locked="d3".repeat(32);await cashPreparing(f,locked);
-  assert.equal((await send(f.manager.token,readyPath(f.store,locked),{},"POST")).status,200);
-  await db.doc(`food_orders/${locked}`).update({pickupSecurity:{cycle:1,failures:5,lockedAt:Timestamp.now(),verification:null}});
-  assert.equal((await simulate(send,f,locked,"pickup")).body.error,"RIDER_MANAGED");
-  const free="d4".repeat(32);await cashPreparing(f,free);
-  assert.equal((await send(f.manager.token,readyPath(f.store,free),{},"POST")).status,200);
-  assert.equal((await simulate(send,f,free,"pickup")).status,200);
-  for(const id of [assigned,released,locked])assert.equal((await db.doc(`food_orders/${id}`).get()).get("status"),"READY_FOR_PICKUP");
-});
-test("E5.1: a store inside the Rider scope cannot start a simulation even before any Rider event",async()=>{
-  const f=await fixture(),id="d5".repeat(32);await cashPreparing(f,id);
-  const pilot=connectedHttp(app,{mode:"PILOT",storeIds:new Set([f.store])});
-  assert.equal((await pilot(f.manager.token,readyPath(f.store,id),{},"POST")).status,200);
-  const blocked=await simulate(pilot,f,id,"pickup");assert.equal(blocked.status,409);assert.equal(blocked.body.error,"RIDER_MANAGED");
-  assert.equal((await simulate(connectedHttp(app,{mode:"GENERAL"}),f,id,"pickup")).body.error,"RIDER_MANAGED");
-  const other=connectedHttp(app,{mode:"PILOT",storeIds:new Set(["another-store"])});
-  assert.equal((await simulate(other,f,id,"pickup")).status,200);
-});
-test("E5.1: arrival and buyer confirmation refuse an order that Rider touched after a simulated pickup",async()=>{
-  const f=await fixture(),id="d6".repeat(32),send=connectedHttp(app);await cashPreparing(f,id);
-  await db.doc(`food_orders/${id}`).update({buyerUid:f.buyer.uid});
-  assert.equal((await send(f.manager.token,readyPath(f.store,id),{},"POST")).status,200);
-  assert.equal((await simulate(send,f,id,"pickup")).status,200);
-  await db.doc(`food_orders/${id}`).update({riderIntegration:{lastEventSequence:1,lastAssignmentVersion:1,status:"ACCEPTED",
-    assignment:{id:"x",version:1},rider:null,deliveryOutcome:null,reason:null,updatedAt:Timestamp.now()}});
-  assert.equal((await simulate(send,f,id,"arrival")).body.error,"RIDER_MANAGED");
-  await db.doc(`food_orders/${id}`).update({"fulfillmentSimulation.stage":"AT_CUSTOMER","fulfillmentSimulation.arrivedAt":Timestamp.now()});
-  assert.equal((await send(f.buyer.token,`/me/orders/${id}/confirm-received`,{},"POST")).status,409);
-  assert.equal((await db.doc(`food_orders/${id}`).get()).get("paymentStatus"),"PENDING");
-});
-test("E5.1: an invalid activation value makes simulations fail closed",async()=>{
-  const f=await fixture(),id="d7".repeat(32);await cashPreparing(f,id);
-  assert.equal((await connectedHttp(app)(f.manager.token,readyPath(f.store,id),{},"POST")).status,200);
-  const broken=createFoodApiHandlerWithBrokenActivation();
-  const r=await broken(f.manager.token,`/stores/${f.store}/orders/${id}/simulate-pickup`,{},"POST");
-  assert.equal(r.status,503);assert.equal((await db.doc(`food_orders/${id}`).get()).get("status"),"READY_FOR_PICKUP");
-});
-function createFoodApiHandlerWithBrokenActivation(){
-  return connectedHttp(app,new Proxy({} as any,{get(){throw new Error("RIDER_ACTIVATION_INVALID");}}));
-}

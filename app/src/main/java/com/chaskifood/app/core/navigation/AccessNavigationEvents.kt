@@ -29,8 +29,10 @@ internal fun AccessNavigationEvents(access: AccessNavigationViewModel, nav: NavH
     DisposableEffect(lifecycle, access) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> { backgrounded = true; access.invalidate() }
-                Lifecycle.Event.ON_START -> if (backgrounded) { backgrounded = false; access.refresh(force = false) }
+                // A1 (N3): segundo plano pausa la renovacion sin borrar permisos; al volver se revalida segun la
+                // caducidad real de la lease (silenciosa si sigue vigente) y sin forzar el token (A4).
+                Lifecycle.Event.ON_STOP -> { backgrounded = true; access.pause() }
+                Lifecycle.Event.ON_START -> if (backgrounded) { backgrounded = false; access.resume("foreground") }
                 else -> Unit
             }
         }
@@ -39,7 +41,7 @@ internal fun AccessNavigationEvents(access: AccessNavigationViewModel, nav: NavH
     }
     DisposableEffect(context, access) {
         val manager = context.getSystemService(ConnectivityManager::class.java)
-        val recovery = AccessRecoveryTrigger { scope.launch { access.refresh() } }
+        val recovery = AccessRecoveryTrigger { scope.launch { access.resume("network") } }
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)

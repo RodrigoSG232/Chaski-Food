@@ -99,6 +99,7 @@ internal class FirebaseCheckoutRepository @Inject constructor(
         val address = context.selectedAddress ?: return CheckoutReviewResult.Blocked(
             listOf("Selecciona una dirección de entrega válida."), canChangeAddress = true)
         val document = serverStore(storeId)
+            ?: return CheckoutReviewResult.Blocked(listOf("El local ya no está disponible."))
         if (document.metadata.isFromCache || document.metadata.hasPendingWrites()) {
             return CheckoutReviewResult.Error("No pudimos verificar el local en el servidor.")
         }
@@ -165,6 +166,7 @@ internal class FirebaseCheckoutRepository @Inject constructor(
             ))
         }
         val latestDocument = serverStore(storeId)
+            ?: return CheckoutReviewResult.Blocked(listOf("El local ya no está disponible."))
         if (latestDocument.metadata.isFromCache || latestDocument.metadata.hasPendingWrites()) {
             return CheckoutReviewResult.Error("No pudimos volver a verificar el local en el servidor.")
         }
@@ -227,8 +229,8 @@ internal class FirebaseCheckoutRepository @Inject constructor(
             deliveryQuoteDeadlineMillis = deadline,
         )
         // Contact evidence is frozen during review, never re-read after acceptance.
-        // Auth is the existing visible identity; foodApi still compares its authoritative profile.
-        val buyer = buyers?.read(uid, context.sessionGeneration)
+        // HU03: contact comes from the profile contact foodApi returned with the quote; foodApi compares it again.
+        val buyer = buyers?.read(uid, context.sessionGeneration, (deliveryResult as DeliveryQuoteResult.Quoted).buyer)
         if (!contexts.isCurrentSession(context)) return CheckoutReviewResult.SignedOut
         if (!contexts.isCurrent(context)) return CheckoutReviewResult.Error("La compra cambió. Vuelve a comprobarla.")
         val accepted = if (buyer == null) null else AcceptedPurchase(uid, administrative.businessId, storeId,
@@ -241,9 +243,17 @@ internal class FirebaseCheckoutRepository @Inject constructor(
         return CheckoutReviewResult.Ready(reviewed.copy(acceptedPurchase = accepted))
     }
 
-    private suspend fun serverStore(storeId: String): DocumentSnapshot {
+    /**
+     * Devuelve null si las reglas niegan el get: un local que dejó de ser público (no ACTIVE)
+     * equivale para el comprador a un local no disponible, no a un fallo de sesión.
+     */
+    private suspend fun serverStore(storeId: String): DocumentSnapshot? {
         onStoreGet?.invoke()
-        return firestore.collection("stores").document(storeId).get(Source.SERVER).await()
+        return try {
+            firestore.collection("stores").document(storeId).get(Source.SERVER).await()
+        } catch (error: FirebaseFirestoreException) {
+            if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) null else throw error
+        }
     }
 
 }

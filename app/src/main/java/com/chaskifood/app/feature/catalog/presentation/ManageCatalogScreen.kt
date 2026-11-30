@@ -944,3 +944,28 @@ private fun rememberImageModel(imageUrl: String?): Any? {
         }
     }
 }
+
+// EN02: ManageCatalogScreen requiere su ViewModel; se previsualizan sus pestañas sin estado con datos ficticios.
+@androidx.compose.ui.tooling.preview.Preview(name = "Catálogo — productos", showBackground = true, widthDp = 360, heightDp = 480)
+@Composable
+private fun CatalogProductsPreview() = com.chaskifood.app.ui.theme.ChaskiTheme {
+    ProductsTabContent(
+        products = listOf(
+            Product(id = "p1", categoryId = "c1", categoryName = "Fondos", name = "Lomo saltado (ejemplo)",
+                description = "Plato ficticio para la vista previa", price = 25.0),
+            Product(id = "p2", categoryId = "c2", categoryName = "Bebidas", name = "Chicha morada (ejemplo)",
+                description = "Jarra de 1 L", price = 8.5, isActive = false),
+        ),
+        onEditProduct = {}, onToggleStatus = { _, _ -> },
+    )
+}
+
+@androidx.compose.ui.tooling.preview.Preview(name = "Catálogo — categorías", showBackground = true, widthDp = 360, heightDp = 400)
+@Composable
+private fun CatalogCategoriesPreview() = com.chaskifood.app.ui.theme.ChaskiTheme {
+    CategoriesTabContent(
+        categories = listOf(ProductCategory(id = "c1", name = "Fondos", displayOrder = 0),
+            ProductCategory(id = "c2", name = "Bebidas", displayOrder = 1, isActive = false)),
+        onEditCategory = {}, onToggleStatus = { _, _ -> },
+    )
+}

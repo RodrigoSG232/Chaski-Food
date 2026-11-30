@@ -1,5 +1,8 @@
 package com.chaskifood.app.feature.search.presentation
 
+import com.chaskifood.app.feature.search.domain.OfferFreshness
+import com.chaskifood.app.feature.search.domain.allowsPurchase
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,9 +89,11 @@ fun ProductDetailScreen(
                 val product = current.product
                 var quantity by rememberSaveable(product.storeId, product.id) { mutableIntStateOf(1) }
                 Column(Modifier.fillMaxSize()) {
+                    OfferFreshnessBanner(current.freshness, Modifier.padding(top = ChaskiDimens.SpacingMd))
                     ProductDetailContent(product, Modifier.weight(1f))
                     ProductDetailPurchase(
                         product = product,
+                        freshness = current.freshness,
                         quantity = quantity,
                         onQuantityChange = { quantity = it },
                         cartState = cartState,
@@ -111,6 +116,7 @@ fun ProductDetailScreen(
                 },
             )
             is ProductDetailUiState.Error -> ProductDetailMessage(current.message)
+            is ProductDetailUiState.Offline -> ProductDetailMessage(offlineMessage(current.expired))
         }
     }
 }
@@ -125,10 +131,12 @@ internal fun ProductDetailPurchase(
     onSignIn: () -> Unit,
     onSelectAddress: () -> Unit,
     onDismissCartMessage: (Long) -> Unit,
+    freshness: OfferFreshness = OfferFreshness.Live,
 ) {
     val busy = cartState.isBusy
     val signedOut = cartState.source == CartState.SignedOut
-    val canAdd = cartState.source is CartState.Ready && !busy && cartState.confirmation == null
+    // HU30: a snapshot never authorizes adding: the price/availability must be reconfirmed by the server first.
+    val canAdd = cartState.source is CartState.Ready && !busy && cartState.confirmation == null && freshness.allowsPurchase
     Column(
         modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
             .padding(ChaskiDimens.ScreenPadding),
@@ -152,7 +160,11 @@ internal fun ProductDetailPurchase(
             if (busy) CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
         }
         if (signedOut) ChaskiButton(text = "Iniciar sesión", onClick = onSignIn)
-        else ChaskiButton(text = if (busy) "Validando oferta…" else "Agregar al carrito",
+        else ChaskiButton(text = when {
+                busy -> "Validando oferta…"
+                !freshness.allowsPurchase -> "Conéctate para agregar"
+                else -> "Agregar al carrito"
+            },
             onClick = { onAddToCart(product.storeId, product.id, quantity) }, enabled = canAdd)
         Text("Precio y disponibilidad provisionales; agregar no reserva el producto.",
             style = MaterialTheme.typography.bodySmall,

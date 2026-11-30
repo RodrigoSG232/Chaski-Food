@@ -105,7 +105,25 @@ data class StoreManager(
     val phone: String = "",
     val assignedStoreIds: List<String> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
+    /** HU34: bound and email-verified (bindingState VERIFIED); otherwise the invitation is still pending. */
+    val verified: Boolean = false,
 )
+
+/** D-C10: same rule as the backend (trimmed, 10-300 characters); null when the reason is not acceptable. */
+fun normalizedRevocationReason(raw: String): String? = raw.trim().takeIf { it.length in 10..300 }
+
+/** D-C10: the ordinary revocation was refused because the store would keep orders without a verified manager. */
+class StoreContinuityRequired(message: String) : Exception(message)
+/** The request may or may not have been applied (transport failure): refresh the authoritative state before retrying. */
+class RevocationResultUncertain(message: String) : Exception(message)
+
+/**
+ * HU34 (D-C10), advisory only: stores of [manager] that no OTHER verified manager covers among [removed]. The backend
+ * decides authoritatively (409 STORE_ORDERS_NEED_MANAGER) because only it can see the orders that need the store.
+ */
+fun storesLeftUncovered(manager: StoreManager, managers: List<StoreManager>, removed: Collection<String>): List<String> =
+    if (!manager.verified) emptyList()
+    else removed.filter { storeId -> managers.none { it.id != manager.id && it.verified && storeId in it.assignedStoreIds } }
 
 fun getCurrentFormattedTime(): String {
     val calendar = Calendar.getInstance(TimeZone.getTimeZone("America/Lima"))

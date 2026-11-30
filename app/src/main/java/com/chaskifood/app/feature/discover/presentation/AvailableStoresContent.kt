@@ -99,7 +99,7 @@ fun AvailableStoresContent(
                     overflow = TextOverflow.Ellipsis,
                 )
                 state.stores.forEach { store ->
-                    AvailableStoreCard(store = store, onClick = { onStoreClick(store) })
+                    AvailableStoreCard(store = store, onClick = { onStoreClick(store) }, rating = state.ratings[store.id])
                 }
             }
         }
@@ -147,6 +147,7 @@ private fun AvailableStoresMessage(
 private fun AvailableStoreCard(
     store: DiscoverableStore,
     onClick: () -> Unit,
+    rating: com.chaskifood.app.feature.rating.domain.StoreRating? = null,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
@@ -175,6 +176,7 @@ private fun AvailableStoreCard(
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(store.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                com.chaskifood.app.feature.rating.presentation.StoreRatingLabel(rating)
                 if (store.businessName != store.name) {
                     Text(store.businessName, style = MaterialTheme.typography.bodyMedium)
                 }

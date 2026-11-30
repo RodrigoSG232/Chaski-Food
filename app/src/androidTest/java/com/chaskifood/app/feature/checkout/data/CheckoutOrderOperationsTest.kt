@@ -76,7 +76,8 @@ class CheckoutOrderOperationsTest {
         operations=CheckoutOrderOperations(store,sessions,HttpOrderReader(api,object:BuyerTokenSource {
             override suspend fun token(uid:String,generation:Long)="fixture-token"
             override fun isCurrent(uid:String,generation:Long)=sessions.isCurrent(CartSession(uid,generation))
-        }),CheckoutPurchaseGuard {uid,newPurchase->sessions.current().uid==uid && (!newPurchase||purchase)})
+        }),CheckoutPurchaseGuard {uid,newPurchase->sessions.current().uid==uid && (!newPurchase||purchase)},
+            object:com.chaskifood.app.feature.checkout.data.sync.CheckoutReconciliationScheduler{override fun schedule()=Unit})
     }
     @After fun after(){db.close()}
     private suspend fun review():Pair<CheckoutContext,CheckoutQuote> {

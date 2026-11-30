@@ -48,12 +48,14 @@ export type CommercialCommand = {
   action: "PREPARE" | "APPROVE" | "ASSIGN" | "REVOKE" | "BIND" | "REGISTER" | "RESUBMIT";
   operationId: string; expectedRevision: number; businessId?: string; email?: string;
   storeIds?: string[]; fullName?: string; phone?: string; previousEmail?: string; previousRevision?: number;
+  /** D-C10: security revocation (REVOKE only). Skips ONLY the store-continuity rule; requires an audited reason. */
+  urgent?: true; reason?: string;
   business?: { businessName: string; ruc: string; legalAddress: string; phone: string; email: string; category: string };
 };
 export function parseCommercialCommand(body: unknown): CommercialCommand {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new CommercialAccessError("INVALID_REQUEST", 400);
   const c = body as Record<string, unknown>;
-  const allowed = ["action", "operationId", "expectedRevision", "businessId", "email", "storeIds", "fullName", "phone", "business", "previousEmail", "previousRevision"];
+  const allowed = ["action", "operationId", "expectedRevision", "businessId", "email", "storeIds", "fullName", "phone", "business", "previousEmail", "previousRevision", "urgent", "reason"];
   if (Object.keys(c).some(k => !allowed.includes(k)) || !["PREPARE", "APPROVE", "ASSIGN", "REVOKE", "BIND", "REGISTER", "RESUBMIT"].includes(String(c.action)) ||
       !validId(c.operationId) || !Number.isSafeInteger(c.expectedRevision) || Number(c.expectedRevision) < 0) throw new CommercialAccessError("INVALID_REQUEST", 400);
   if (["APPROVE", "ASSIGN", "REVOKE"].includes(String(c.action)) && !validId(c.businessId)) throw new CommercialAccessError("INVALID_REQUEST", 400);
@@ -70,6 +72,11 @@ export function parseCommercialCommand(body: unknown): CommercialCommand {
     normalizedEmail(c.previousEmail);
     if (c.action !== "ASSIGN" || !Number.isSafeInteger(c.previousRevision) || Number(c.previousRevision) < 0) throw new CommercialAccessError("INVALID_REQUEST", 400);
   } else if (c.previousRevision !== undefined) throw new CommercialAccessError("INVALID_REQUEST", 400);
+  if (c.urgent !== undefined || c.reason !== undefined) {
+    if (c.action !== "REVOKE" || c.urgent !== true || typeof c.reason !== "string" ||
+        c.reason.trim().length < 10 || c.reason.trim().length > 300) throw new CommercialAccessError("INVALID_REQUEST", 400);
+    c.reason = c.reason.trim();
+  }
   for (const field of ["fullName", "phone"]) if (c[field] !== undefined && (typeof c[field] !== "string" || (c[field] as string).length > 1000)) throw new CommercialAccessError("INVALID_REQUEST", 400);
   return c as unknown as CommercialCommand;
 }

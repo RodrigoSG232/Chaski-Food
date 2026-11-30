@@ -34,6 +34,13 @@ async function write(actor: Account, path: string, data: any, transforms: string
   const r = await fetch(`http://127.0.0.1:8089/v1/projects/${project}/databases/(default)/documents:commit`, { method: "POST", headers: { Authorization: `Bearer ${actor.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ writes: [{ update: { name: root + path, fields: fields(data) }, updateTransforms: transforms.map(fieldPath => ({ fieldPath, setToServerValue: "REQUEST_TIME" })) }] }) });
   return r.status;
 }
+// N1 opción B: configuración + registro privado del editor en el mismo commit atómico.
+async function writeConfig(actor: Account, configId: string, data: any, editorUid = actor.uid) {
+  const stamp = [{ fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }];
+  const writes = [{ update: { name: root + `store_product_configs/${configId}`, fields: fields(data) }, updateTransforms: stamp },
+    { update: { name: root + `store_product_config_editors/${configId}`, fields: fields({ configId, storeId: data.storeId, businessId: data.businessId, lastEditorUid: editorUid }) }, updateTransforms: stamp }];
+  return (await fetch(`http://127.0.0.1:8089/v1/projects/${project}/databases/(default)/documents:commit`, { method: "POST", headers: { Authorization: `Bearer ${actor.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ writes }) })).status;
+}
 async function read(actor: Account, path: string) { return (await fetch(rest + path, { headers: { Authorization: `Bearer ${actor.token}` } })).status; }
 async function query(actor: Account, filters: [string, string][]) {
   return (await fetch(`http://127.0.0.1:8089/v1/projects/${project}/databases/(default)/documents:runQuery`, { method: "POST", headers: { Authorization: `Bearer ${actor.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ structuredQuery: { from: [{ collectionId: "store_managers" }], where: { compositeFilter: { op: "AND", filters: filters.map(([fieldPath, v]) => ({ fieldFilter: { field: { fieldPath }, op: "EQUAL", value: value(v) } })) } } } }) })).status;
@@ -97,23 +104,32 @@ test("HU09 horarios y estado mantienen autorizacion por local", async () => {
 });
 test("HU10 propietario administra catalogo y HU11 responsable configura oferta", async () => {
   const product = `${prefix}-product`;
-  assert.equal(await write(owner, `products/${product}`, { businessId: owner.uid, price: 10, prepTimeMinutes: 5, imageUrl: "" }), 200);
-  const config = { businessId: owner.uid, storeId: store, productId: product, price: 12, availability: "AVAILABLE", updatedBy: manager.uid };
-  assert.equal(await write(manager, `store_product_configs/${store}_${product}`, config, ["updatedAt"]), 200);
-  assert.equal(await write(other, `store_product_configs/${store}_${product}`, { ...config, updatedBy: other.uid }, ["updatedAt"]), 403);
+  const category = `${prefix}-category`;
+  assert.equal(await write(owner, `categories/${category}`, { businessId: owner.uid, name: "Platos", displayOrder: 0, isActive: true }), 200);
+  assert.equal(await write(owner, `products/${product}`, { businessId: owner.uid, categoryId: category, categoryName: "Platos", name: "Plato",
+    description: "", price: 10, imageUrl: "", prepTimeMinutes: 5, isActive: true, createdAt: 1700000000000 }), 200);
+  const config = { businessId: owner.uid, storeId: store, productId: product, price: 12, availability: "AVAILABLE" };
+  assert.equal(await writeConfig(manager, `${store}_${product}`, config), 200);
+  assert.equal(await writeConfig(other, `${store}_${product}`, config), 403);
+  assert.equal(await writeConfig(manager, `${store}_${product}`, { ...config, updatedBy: manager.uid }), 403, "N1");
+  assert.equal(await write(manager, `store_product_configs/${store}_${product}`, config, ["updatedAt"]), 403, "N1-B: sin registro del editor");
 });
-test("HU07 suspension y reactivacion administrativa auditadas siguen permitidas", async () => {
+test("HU07 D-C9: suspension directa del cliente denegada (solo foodApi); reactivacion auditada permitida", async () => {
   for (const [from, to] of [["APPROVED", "SUSPENDED"], ["SUSPENDED", "APPROVED"]]) {
     const id = `${prefix}-audit-${to}`;
     const business = { ownerUid: owner.uid, businessName: "Ficticio", ruc: "12345678901", status: to, suspensionReason: to === "SUSPENDED" ? "Prueba" : null, reviewedBy: admin.email, lastAuditId: id };
     const audit = { adminUid: admin.uid, adminEmail: admin.email, targetBusinessId: owner.uid, previousStatus: from, newStatus: to };
     const writes = [{ update: { name: root + `business_requests/${owner.uid}`, fields: fields(business) }, updateTransforms: ["reviewedAt", "updatedAt"].map(fieldPath => ({ fieldPath, setToServerValue: "REQUEST_TIME" })) }, { update: { name: root + `audit_logs/${id}`, fields: fields(audit) }, updateTransforms: [{ fieldPath: "timestamp", setToServerValue: "REQUEST_TIME" }] }];
     const r = await fetch(`http://127.0.0.1:8089/v1/projects/${project}/databases/(default)/documents:commit`, { method: "POST", headers: { Authorization: `Bearer ${admin.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ writes }) });
-    assert.equal(r.status, 200, JSON.stringify(await r.json()));
+    if (to === "SUSPENDED") {
+      assert.equal(r.status, 403, "client suspension must go through foodApi");
+      // foodApi (Admin SDK) applies the suspension; the restrictions on a suspended business still hold.
+      await db.doc(`business_requests/${owner.uid}`).update({ status: "SUSPENDED", suspensionReason: "Prueba" });
+    } else assert.equal(r.status, 200, JSON.stringify(await r.json()));
     if (to === "SUSPENDED") {
       assert.equal(await read(owner, `business_requests/${owner.uid}`), 200);
       assert.equal(await write(owner, `stores/${store}`, { businessId: owner.uid, status: "ACTIVE", operationalStatus: "CLOSED", imageUrl: "" }), 403);
-      assert.equal(await write(manager, `store_product_configs/${store}_missing`, { businessId: owner.uid, storeId: store, productId: "missing", price: 10, availability: "AVAILABLE", updatedBy: manager.uid }, ["updatedAt"]), 403);
+      assert.equal(await writeConfig(manager, `${store}_missing`, { businessId: owner.uid, storeId: store, productId: "missing", price: 10, availability: "AVAILABLE" }), 403);
     }
   }
 });
