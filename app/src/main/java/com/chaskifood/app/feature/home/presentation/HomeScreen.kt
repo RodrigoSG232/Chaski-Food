@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.DeliveryDining
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,6 +82,7 @@ fun HomeScreen(
     onRestaurantClick: (String) -> Unit = {},
     onOpenLocations: () -> Unit = {},
     onOpenCart: () -> Unit = {},
+    onOpenAssistant: () -> Unit = {},
     cartUnits: Long? = null,
     availableStoresViewModel: AvailableStoresViewModel = hiltViewModel(),
     /** HU12 D: the shared search state (same loaded offer as Buscar); null in previews/tests without discovery. */
@@ -120,6 +122,13 @@ fun HomeScreen(
         }
         item(key = "search-entry") {
             SearchEntryCard(onOpenSearch, Modifier.padding(horizontal = ChaskiDimens.ScreenPadding).padding(top = ChaskiDimens.SpacingLg))
+        }
+        item(key = "assistant-entry") {
+            TextButton(onClick = onOpenAssistant, modifier = Modifier.fillMaxWidth().padding(horizontal = ChaskiDimens.ScreenPadding)) {
+                Icon(Icons.Filled.SmartToy, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Asistente Chaski · ¿Qué se te antoja?")
+            }
         }
         // HU12 D: sections only appear with valid content from the loaded offer; loading/error/coverage states stay in
         // the existing AvailableStoresContent below, so nothing is invented while the offer is not available.

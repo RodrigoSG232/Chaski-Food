@@ -2,6 +2,7 @@ package com.chaskifood.app.core.navigation
 
 import com.chaskifood.app.feature.orders.presentation.StoreOrdersScreen
 import com.chaskifood.app.feature.dashboard.presentation.DashboardScreen
+import com.chaskifood.app.feature.assistant.presentation.AssistantScreen
 import com.chaskifood.app.feature.orders.presentation.BuyerOrderDetailScreen
 import com.chaskifood.app.feature.orders.presentation.MyOrdersScreen
 
@@ -304,6 +305,7 @@ fun ChaskiNavHost(
                     onOpenCart = {
                         navController.navigate(ChaskiDestinations.CART) { launchSingleTop = true }
                     },
+                    onOpenAssistant = { navController.navigate(ChaskiDestinations.ASSISTANT) { launchSingleTop = true } },
                     onRestaurantClick = { storeId ->
                         navController.navigate(
                             ChaskiDestinations.RESTAURANT_DETAIL.replace("{storeId}", Uri.encode(storeId)),
@@ -604,6 +606,13 @@ fun ChaskiNavHost(
             protectedComposable(access, navController, ChaskiDestinations.COMMERCIAL_DASHBOARD,
                 arguments = listOf(navArgument("businessId") { type = NavType.StringType })) {
                 DashboardScreen(onBack = { navController.popBackStack() })
+            }
+            protectedComposable(access, navController, ChaskiDestinations.ASSISTANT) {
+                AssistantScreen(onBack = { navController.popBackStack() }, onSearch = { navController.openMainTab(FlowTab.Search) },
+                    onProduct = { storeId, productId ->
+                        navController.navigate(ChaskiDestinations.PRODUCT_DETAIL.replace("{storeId}", Uri.encode(storeId))
+                            .replace("{productId}", Uri.encode(productId))) { launchSingleTop = true }
+                    })
             }
             protectedComposable(access, navController, ChaskiDestinations.CHECKOUT_RECOVERY) {
                 RealCheckoutScreen(onBack = { navController.popBackStack() },

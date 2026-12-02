@@ -9,7 +9,7 @@ object AccessNavigationPolicy {
         ChaskiDestinations.VERIFY_PHONE, ChaskiDestinations.FORGOT_PASSWORD,
         ChaskiDestinations.CHECK_EMAIL, ChaskiDestinations.LOCATION, ChaskiDestinations.LOCATION_SEARCH)
     private val purchaseRoutes = setOf(ChaskiDestinations.RESTAURANTS, ChaskiDestinations.RESTAURANT_DETAIL,
-        ChaskiDestinations.PRODUCT_DETAIL, ChaskiDestinations.CART, ChaskiDestinations.CHECKOUT)
+        ChaskiDestinations.PRODUCT_DETAIL, ChaskiDestinations.CART, ChaskiDestinations.CHECKOUT, ChaskiDestinations.ASSISTANT)
     private val personalPurchaseRoutes = setOf(ChaskiDestinations.MY_ORDERS, ChaskiDestinations.ORDER_DETAIL,
         ChaskiDestinations.ORDER_TRACKING, ChaskiDestinations.ORDER_RATING,
         ChaskiDestinations.ORDER_INCIDENTS, ChaskiDestinations.ORDER_CHAT)

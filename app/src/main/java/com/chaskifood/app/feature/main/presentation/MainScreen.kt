@@ -43,6 +43,7 @@ fun MainScreen(
     onSeeAllRestaurants: () -> Unit = {},
     onRecoverPurchase: () -> Unit = {},
     onOpenCart: () -> Unit = {},
+    onOpenAssistant: () -> Unit = {},
     cartUnits: Long? = null,
     onRestaurantClick: (String) -> Unit = {},
     onProductClick: (String, String) -> Unit = { _, _ -> },
@@ -124,6 +125,7 @@ fun MainScreen(
                     onRestaurantClick = onRestaurantClick,
                     onOpenLocations = onOpenLocations,
                     onOpenCart = onOpenCart,
+                    onOpenAssistant = onOpenAssistant,
                     cartUnits = cartUnits,
                 ) } else EmptyState("Utiliza Cuenta para acceder a tus funciones autorizadas.")
             }

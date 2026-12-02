@@ -49,6 +49,7 @@ Dirección: Presentation → Domain ← Data. `core/` contiene infraestructura c
 | `feature/orders` | Bandeja del responsable (`StoreOrdersScreen`, `HttpStoreOrdersRepository`), respuesta HU19, ampliación de tiempo HU20, compras propias HU17 y cancelación HU18 (`BuyerOrdersScreen`, `BuyerOrderDetailScreen`, `HttpBuyerOrdersRepository`). El seguimiento del comprador (HU23, `BuyerTrackingViewModel`) consulta foodApi. *Histórico: seguimiento y valoración fueron demostrativos hasta HU23/HU27.* |
 | `feature/rating` | **HU27**: valoración propia de un pedido `COMPLETED` (`OrderRatingScreen`), cola local `pending_ratings` (Room) y envío diferido con `RatingSubmissionWorker`. |
 | `feature/dashboard` | **HU28**: `DashboardScreen` con tres vistas (`DashboardView.SALES`, `OPERATIONS`, `PRODUCTS`) sobre `GET commercial/dashboard?view=…` (`HttpDashboardRepository`). |
+| `feature/assistant` | Piloto gastronómico local: Compose/ViewModel/Hilt → Firebase Functions SDK → callable `foodAssistant`. Selección de productos con Vertex AI; fichas verificadas desde Firestore. Conversación en memoria, aislada por sesión; no consulta pedidos ni usa el chat HU25. |
 | `feature/chat`, `feature/incidents` | HU25 (chat contextual) y HU26 (incidencias y evidencias); en Cloud siguen desactivados por interruptor. |
 | `feature/menu`, `main` | Contenedor principal y piezas de ejemplo. |
 
@@ -79,6 +80,7 @@ Código en `functions/` (TypeScript, Node 22, npm con `package-lock.json`, `fire
 |---|---|---|
 | `foodApi` | HTTPS (`functions/src/index.ts`) | `southamerica-west1`, timeout 15 s, `maxInstances 1`, concurrencia 10, `invoker: public` (cada ruta exige Firebase ID token), secreto `HEIGIT_API_KEY` |
 | `newOrderNotifier` | Firestore `document.created` en `order_events/{eventId}` | `retry: true`, timeout 120 s, `maxInstances 1` |
+| `foodAssistant` | Callable (`assistant/foodAssistant.ts`), publicado 01-12; validación autenticada pendiente | `southamerica-west1`, timeout 60 s, cuenta `FOOD_ASSISTANT_RUNTIME`, Firebase Auth con revocación y UID de piloto. Vertex global mediante OAuth/ADC; sin API key. Desactivado salvo `FOOD_ASSISTANT_ENABLED=true`; modelo `FOOD_GEMINI_MODEL` (por defecto `gemini-3.8-flash`). Contadores `assistant_usage` y respuestas `assistant_requests`, sin acceso directo desde Android. Lectura de Auth (`roles/firebaseauth.viewer`) concedida y verificada con autorización específica; prueba autenticada pendiente. |
 
 **`checkoutApi` fue eliminada el 31-10-2026** (era un backend antiguo con tarifa fija, código fuera del repo). No debe volver a usarse ni recrearse; todo pasa por `foodApi`.
 
