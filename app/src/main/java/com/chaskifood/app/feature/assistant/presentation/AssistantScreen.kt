@@ -6,9 +6,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -34,6 +36,7 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
     LaunchedEffect(suggestions) { suggestionList.scrollToItem(0) }
     LaunchedEffect(state.messages.size, state.sending) {
         if (state.messages.isNotEmpty()) list.animateScrollToItem(state.messages.lastIndex)
+        else list.scrollToItem(0)
     }
     Scaffold(modifier = Modifier.imePadding(), topBar = {
         TopAppBar(title = { Text("Asistente Chaski") }, navigationIcon = {
@@ -66,6 +69,7 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
             LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (state.messages.isEmpty()) item(key = "welcome") { AssistantWelcome() }
                 items(state.messages, key = { it.id }) { message ->
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.fromUser) Alignment.End else Alignment.Start) {
                         Surface(shape = RoundedCornerShape(16.dp), color = if (message.fromUser)
@@ -129,6 +133,29 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
                     Icon(Icons.AutoMirrored.Filled.Send, "Enviar")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AssistantWelcome() {
+    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                    Icon(Icons.Filled.SmartToy, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(12.dp).size(24.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("¡Hola! Soy Chaski", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Tu asistente para elegir qué comer", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text("Puedo recomendarte platos según tu presupuesto y encontrar locales abiertos con cobertura para tu dirección.",
+                style = MaterialTheme.typography.bodyMedium)
+            Text("Cuéntame qué se te antoja o toca una pregunta rápida para empezar.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
