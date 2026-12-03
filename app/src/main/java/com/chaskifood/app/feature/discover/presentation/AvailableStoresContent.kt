@@ -91,8 +91,10 @@ fun AvailableStoresContent(
                 isError = true,
             )
             is AvailableStoresUiState.Success -> {
+                val addressLabel = state.selectedAddress.label.takeIf { it.isNotBlank() }
                 Text(
-                    text = "Para ${state.selectedAddress.label}: ${state.selectedAddress.addressText}",
+                    text = if (addressLabel == null) "Entrega en: ${state.selectedAddress.addressText}"
+                        else "Para $addressLabel: ${state.selectedAddress.addressText}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,

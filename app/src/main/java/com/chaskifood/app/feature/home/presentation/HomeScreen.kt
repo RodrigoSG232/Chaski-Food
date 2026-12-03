@@ -121,7 +121,8 @@ fun HomeScreen(
             OfferFreshnessBanner(cachedDiscovery.freshness, Modifier.padding(top = ChaskiDimens.SpacingLg))
         }
         item(key = "search-entry") {
-            SearchEntryCard(onOpenSearch, Modifier.padding(horizontal = ChaskiDimens.ScreenPadding).padding(top = ChaskiDimens.SpacingLg))
+            SearchEntryCard(onOpenSearch, Modifier.padding(horizontal = ChaskiDimens.ScreenPadding)
+                .padding(top = ChaskiDimens.SpacingLg, bottom = ChaskiDimens.SpacingSm))
         }
         // HU12 D: sections only appear with valid content from the loaded offer; loading/error/coverage states stay in
         // the existing AvailableStoresContent below, so nothing is invented while the offer is not available.
@@ -185,8 +186,8 @@ private fun HomeAppBar(
         modifier = modifier
             .fillMaxWidth()
             .background(Color.White)
-            .height(72.dp)
-            .padding(horizontal = ChaskiDimens.ScreenPadding),
+            .heightIn(min = 72.dp)
+            .padding(horizontal = ChaskiDimens.ScreenPadding, vertical = ChaskiDimens.SpacingMd),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
