@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -49,7 +50,9 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
                     Icon(Icons.Filled.AddComment, contentDescription = "Nueva conversación")
                 }
             }
-            if (canBrowseProducts) TextButton(onClick = onSearch) { Text("Buscar") }
+            if (canBrowseProducts) IconButton(onClick = onSearch) {
+                Icon(Icons.Filled.Search, contentDescription = "Buscar")
+            }
         })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
