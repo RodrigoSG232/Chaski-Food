@@ -40,7 +40,7 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
         else list.scrollToItem(0)
     }
     Scaffold(modifier = Modifier.imePadding(), topBar = {
-        TopAppBar(title = { Text("Asistente Chaski") }, navigationIcon = {
+        TopAppBar(title = { Text("Sumac") }, navigationIcon = {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
         }, actions = {
             TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
@@ -78,7 +78,7 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
                         Surface(shape = RoundedCornerShape(16.dp), color = if (message.fromUser)
                             MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
                             Column(Modifier.padding(12.dp)) {
-                                if (!message.fromUser) Text(if (message.fromGemini) "Gemini" else "Catálogo Chaski",
+                                if (!message.fromUser) Text("Sumac",
                                     style = MaterialTheme.typography.labelSmall)
                                 Text(message.text)
                             }
@@ -150,7 +150,7 @@ private fun AssistantWelcome() {
                         tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(12.dp).size(24.dp))
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("¡Hola! Soy Chaski", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("¡Hola! Soy Sumac", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text("Tu asistente para elegir qué comer", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

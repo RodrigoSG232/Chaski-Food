@@ -128,7 +128,7 @@ fun MainScreen(
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp, pressedElevation = 6.dp),
             ) {
-                Icon(Icons.Filled.SmartToy, contentDescription = "Abrir Asistente Chaski", modifier = Modifier.size(26.dp))
+                Icon(Icons.Filled.SmartToy, contentDescription = "Abrir Sumac", modifier = Modifier.size(26.dp))
             }
         },
     ) { innerPadding ->
