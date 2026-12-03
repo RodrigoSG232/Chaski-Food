@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.chaskifood.app.core.navigation.ChaskiTab
 import com.chaskifood.app.core.navigation.selectMainTab
@@ -84,6 +85,7 @@ fun MainScreen(
     onSignOut: () -> Unit = {},
 ) {
     val navController = rememberNavController()
+    val currentEntry by navController.currentBackStackEntryAsState()
     // HU12 D: Inicio and Buscar share ONE OfferSearchViewModel scoped to this screen, so the offer is loaded once and a
     // category chosen in Inicio is really applied in Buscar. It is only created when a client tab asks for it.
     val mainOwner = checkNotNull(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner.current)
@@ -93,7 +95,8 @@ fun MainScreen(
     val resolved = access?.current()?.takeIf { it.origin == observed?.origin }?.resolution as? AccessResolution.Resolved
     val experience = resolved?.experience ?: CommercialExperience.CLIENT
     val commercial = experience != CommercialExperience.CLIENT
-    val showAssistant = (access == null || access.allows(ChaskiDestinations.ASSISTANT)) && !WindowInsets.isImeVisible
+    val showAssistant = currentEntry?.destination?.route == ChaskiTab.HOME.route &&
+        (access == null || access.allows(ChaskiDestinations.ASSISTANT)) && !WindowInsets.isImeVisible
     val assistantBottomPadding = if (showAssistant) 80.dp else 0.dp
     val localCount = resolved?.capabilities?.grants.orEmpty().filter { it.capability == AccessCapability.READ_STORE_ORDERS }
         .mapNotNull { it.scope as? AccessScope.Store }.distinct().size
@@ -164,15 +167,13 @@ fun MainScreen(
                     onStoreClick = onRestaurantClick,
                     onProductClick = onProductClick,
                     onSelectAddress = onOpenLocations,
-                    bottomContentPadding = assistantBottomPadding,
                 ) else EmptyState("Las compras nuevas no están habilitadas para esta cuenta.")
             }
             composable(ChaskiTab.ORDERS.route) {
-                if (!commercial) OrdersScreen(onOpenOrder = onOpenOrder, bottomContentPadding = assistantBottomPadding)
+                if (!commercial) OrdersScreen(onOpenOrder = onOpenOrder)
             }
             composable(ChaskiTab.ACCOUNT.route) {
                 AccountScreen(
-                    bottomContentPadding = assistantBottomPadding,
                     onRecoverPurchase = onRecoverPurchase,
                     onOpenMyPurchases = onOpenMyPurchases,
                     onOpenProfileInfo = onOpenProfileInfo,
