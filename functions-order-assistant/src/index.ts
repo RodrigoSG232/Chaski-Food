@@ -1,1 +1,1 @@
-export {};
+export { foodOrderAssistant } from "./foodOrderAssistant";
