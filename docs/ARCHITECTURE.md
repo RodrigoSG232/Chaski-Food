@@ -50,6 +50,7 @@ Dirección: Presentation → Domain ← Data. `core/` contiene infraestructura c
 | `feature/rating` | **HU27**: valoración propia de un pedido `COMPLETED` (`OrderRatingScreen`), cola local `pending_ratings` (Room) y envío diferido con `RatingSubmissionWorker`. |
 | `feature/dashboard` | **HU28**: `DashboardScreen` con tres vistas (`DashboardView.SALES`, `OPERATIONS`, `PRODUCTS`) sobre `GET commercial/dashboard?view=…` (`HttpDashboardRepository`). |
 | `feature/assistant` | Compose/ViewModel/Hilt → Firebase Functions SDK → callable `foodAssistant`. Reutiliza la dirección seleccionada de `AddressRepository`; el servidor recupera la dirección propia en Firestore y filtra locales por habilitación, horario de Lima y radio de cobertura. Vertex selecciona hasta 5 locales o 3 productos de esa muestra verificada; no recibe el domicilio ni las coordenadas guardadas. Conversación en memoria, aislada por sesión y dirección; no consulta pedidos ni usa el chat HU25. |
+| `feature/orderassistant` | Asistente informativo de una compra propia: Compose → `StateFlow`/ViewModel → repositorio de dominio → Firebase Functions SDK → callable `foodOrderAssistant`. Se abre desde `BuyerOrderDetailScreen`, se aísla por sesión y `orderId`, y no expone acciones para cancelar, pagar o modificar. Es independiente de `feature/assistant`. |
 | `feature/chat`, `feature/incidents` | HU25 (chat contextual) y HU26 (incidencias y evidencias); en Cloud siguen desactivados por interruptor. |
 | `feature/menu`, `main` | Contenedor principal y piezas de ejemplo. |
 
@@ -83,6 +84,12 @@ Código en `functions/` (TypeScript, Node 22, npm con `package-lock.json`, `fire
 | `foodAssistant` | Callable (`assistant/foodAssistant.ts`), publicado 02-12; validación autenticada pendiente | `southamerica-west1`, timeout 60 s, cuenta `FOOD_ASSISTANT_RUNTIME`, Firebase Auth con revocación para todas las cuentas autenticadas, sin topes diarios propios. Vertex global mediante OAuth/ADC; sin API key. Desactivado salvo `FOOD_ASSISTANT_ENABLED=true`; modelo `FOOD_GEMINI_MODEL` (por defecto `gemini-3.8-flash`). Respuestas privadas en `assistant_requests` para idempotencia; ya no se utilizan contadores `assistant_usage`. Lectura de Auth (`roles/firebaseauth.viewer`) concedida y verificada con autorización específica; prueba autenticada pendiente. |
 
 **`checkoutApi` fue eliminada el 31-10-2026** (era un backend antiguo con tarifa fija, código fuera del repo). No debe volver a usarse ni recrearse; todo pasa por `foodApi`.
+
+### Backend independiente `foodOrderAssistant`
+
+Código en `functions-order-assistant/` (TypeScript, Node 22) y configuración en `firebase.order-assistant.json`, codebase `order-assistant`. No forma parte de `foodApi` ni modifica `foodAssistant`. Su estado actual es **implementado y probado localmente, no desplegado ni activado en Cloud**.
+
+El callable exige Firebase Auth, vuelve a verificar el token con revocación y comprueba en servidor que `food_orders/{orderId}.buyerUid` coincida con la cuenta. Un pedido ajeno se oculta como `not-found`. Vertex solo recibe una proyección segura sin nombre, teléfono, dirección, coordenadas, PIN, UID ni precios unitarios. `order_assistant_requests` conserva el resultado por `requestId` para que un reintento no repita una llamada facturable. La función solo se habilita en el proyecto real y con `ORDER_ASSISTANT_ENABLED=true`; la cuenta de servicio, IAM, cuotas y despliegue siguen pendientes de autorización.
 
 Estructura: `foodApiHandler.ts` (enrutado HTTP y traducción de errores) → servicios por dominio: `access/` (coordinador HU34), `eligibility/`, `delivery/` (HU15), `orders/` (HU16), `notifications/` (dispositivos, procesador de eventos, FCM), `auth/verifyBuyerToken.ts` (verificación de ID token con revocación) y `runtimeEnvironment.ts` (decide LOCAL/CLOUD y rechaza configuraciones mezcladas).
 
