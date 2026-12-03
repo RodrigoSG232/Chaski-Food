@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -26,6 +27,9 @@ import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -128,8 +132,7 @@ private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: Strin
         if (summary.status in setOf("PENDING_CONFIRMATION", "PREPARING", "READY_FOR_PICKUP", "IN_DELIVERY"))
             item("track") { ChaskiButton("Seguir pedido", onClick = { onTrack(summary.orderId) }) }
         item("assistant") {
-            ChaskiButton("Consultar al asistente", onClick = { onAssistant(summary.orderId) },
-                variant = ChaskiButtonVariant.Outlined)
+            OrderAssistantButton(onClick = { onAssistant(summary.orderId) })
         }
         // HU27: the rating screen asks the server for eligibility (window, already rated); here only COMPLETED opens it.
         // HU26: report or consult incidents; the server decides type/window, the screen only offers the valid ones.
@@ -257,6 +260,31 @@ private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: Strin
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun OrderAssistantButton(onClick: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    val gradient = Brush.horizontalGradient(listOf(Color(0xFF5B21B6), Color(0xFF8B1D8D), ChaskiPrimary))
+    Button(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .shadow(6.dp, shape)
+            .background(gradient, shape)
+            .border(1.dp, Color.White.copy(alpha = 0.42f), shape),
+        shape = shape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+        ),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 13.dp),
+    ) {
+        Icon(Icons.Filled.SmartToy, contentDescription = null, modifier = Modifier.size(21.dp))
+        Spacer(Modifier.width(10.dp))
+        Text("Consultar al asistente", fontWeight = FontWeight.SemiBold)
     }
 }
 
