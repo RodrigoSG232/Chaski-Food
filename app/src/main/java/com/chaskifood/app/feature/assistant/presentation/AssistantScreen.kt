@@ -28,7 +28,10 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
     viewModel: AssistantViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val canSend = !state.sending && !state.loadingAddress && state.selectedAddress != null
+    val suggestions = remember(state.messages) { assistantSuggestions(state.messages) }
+    val suggestionList = rememberLazyListState()
     val list = rememberLazyListState()
+    LaunchedEffect(suggestions) { suggestionList.scrollToItem(0) }
     LaunchedEffect(state.messages.size, state.sending) {
         if (state.messages.isNotEmpty()) list.animateScrollToItem(state.messages.lastIndex)
     }
@@ -114,9 +117,9 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
                     }
                 }
             }
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(listOf("Almuerzo por menos de S/ 25", "¿Qué locales están abiertos?")) { prompt ->
-                    SuggestionChip(onClick = { viewModel.send(prompt) }, label = { Text(prompt) }, enabled = canSend)
+            LazyRow(state = suggestionList, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(suggestions, key = { it.label }) { suggestion ->
+                    SuggestionChip(onClick = { viewModel.send(suggestion.message) }, label = { Text(suggestion.label) }, enabled = canSend)
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
