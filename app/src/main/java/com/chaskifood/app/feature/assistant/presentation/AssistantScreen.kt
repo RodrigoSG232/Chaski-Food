@@ -14,7 +14,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -38,25 +37,19 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
         }, actions = { if (canBrowseProducts) TextButton(onClick = onSearch) { Text("Buscar") } })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-            OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Text("Dirección de entrega", style = MaterialTheme.typography.labelMedium)
-                    if (state.loadingAddress) Text("Recuperando tu dirección…", style = MaterialTheme.typography.bodySmall)
-                    else {
-                        val address = state.selectedAddress
-                        if (address != null) {
-                            Text(address.label, fontWeight = FontWeight.SemiBold)
-                            Text(address.addressText, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            if (state.loadingAddress || state.selectedAddress == null) {
+                OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        if (state.loadingAddress) Text("Buscando locales para ti…", style = MaterialTheme.typography.bodySmall)
+                        else {
+                            Text(state.addressError ?: "Selecciona una dirección guardada para encontrar locales con cobertura.",
                                 style = MaterialTheme.typography.bodySmall)
-                        } else Text(state.addressError ?: "Selecciona una dirección guardada para encontrar locales con cobertura.",
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                    TextButton(onClick = onSelectAddress) {
-                        Text(if (state.selectedAddress == null) "Seleccionar dirección" else "Cambiar dirección")
+                            TextButton(onClick = onSelectAddress) { Text("Seleccionar dirección") }
+                        }
                     }
                 }
             }
-            Text("Comprobamos horario y cobertura para esta dirección al consultar. Las sugerencias son una muestra; confirma disponibilidad y precio final al comprar.",
+            Text("Las sugerencias consideran horarios y cobertura de reparto. Confirma disponibilidad y precio final al comprar.",
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
             LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
