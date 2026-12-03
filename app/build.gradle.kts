@@ -4,6 +4,7 @@ import org.gradle.api.GradleException
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.TaskAction
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -24,12 +25,23 @@ require(chaskiConnectedProjectId.isEmpty() || chaskiConnectedProjectId.matches(R
     "Identificador de proyecto Firebase inválido"
 }
 val chaskiCheckoutApiBaseUrl = providers.gradleProperty("chaskiCheckoutApiBaseUrl").orNull
+val chaskiProductionProjectId = "chaski-food-9adba"
+val chaskiProductionApiBaseUrl = "https://foodapi-u65lcqarqa-tl.a.run.app/api/v1/"
 if (chaskiCheckoutApiBaseUrl != null && chaskiFirebaseMode == "CONECTADO") {
-    require(chaskiConnectedProjectId == "chaski-food-9adba" &&
-        chaskiCheckoutApiBaseUrl == "https://foodapi-u65lcqarqa-tl.a.run.app/api/v1/") {
+    require(chaskiConnectedProjectId == chaskiProductionProjectId &&
+        chaskiCheckoutApiBaseUrl == chaskiProductionApiBaseUrl) {
         "Checkout CONECTADO requiere foodApi HTTPS y el proyecto Firebase autorizado"
     }
 }
+
+val releaseSigningPropertiesFile = rootProject.file("keystore.properties")
+val releaseSigningProperties = Properties().apply {
+    if (releaseSigningPropertiesFile.isFile) {
+        releaseSigningPropertiesFile.inputStream().use(::load)
+    }
+}
+val releaseSigningConfigured = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+    .all { !releaseSigningProperties.getProperty(it).isNullOrBlank() }
 
 // Google Services prioriza src/debug/google-services.json sobre google-services.json.
 // Validar el mismo archivo antes de generar recursos evita instalar LOCAL con Firebase real.
@@ -80,6 +92,67 @@ val validateDebugFirebaseConfiguration = tasks.register<ValidateDebugFirebaseCon
 tasks.matching { it.name == "preDebugBuild" || it.name == "processDebugGoogleServices" }
     .configureEach { dependsOn(validateDebugFirebaseConfiguration) }
 
+abstract class ValidateReleaseConfiguration : DefaultTask() {
+    @get:Input abstract val rootPath: Property<String>
+    @get:Input abstract val releaseJsonPath: Property<String>
+    @get:Input abstract val rootJsonPath: Property<String>
+    @get:Input abstract val signingPropertiesPath: Property<String>
+
+    @TaskAction
+    fun validate() {
+        val releaseJson = File(releaseJsonPath.get())
+        val rootJson = File(rootJsonPath.get())
+        val selectedJson = listOf(releaseJson, rootJson).firstOrNull { it.isFile }
+            ?: throw GradleException(
+                "Falta Firebase para Release. Coloca el google-services.json legítimo en " +
+                    "app/google-services.json o app/src/release/google-services.json."
+            )
+        val parsed = try {
+            JsonSlurper().parse(selectedJson) as? Map<*, *>
+        } catch (_: Exception) {
+            null
+        }
+        val projectId = (parsed?.get("project_info") as? Map<*, *>)?.get("project_id") as? String
+        val packages = (parsed?.get("client") as? List<*>)?.mapNotNull { client ->
+            ((client as? Map<*, *>)?.get("client_info") as? Map<*, *>)
+                ?.get("android_client_info")?.let { it as? Map<*, *> }
+                ?.get("package_name") as? String
+        }.orEmpty()
+        if (projectId != "chaski-food-9adba" || "com.chaskifood.app" !in packages) {
+            throw GradleException(
+                "Firebase Release debe usar chaski-food-9adba y el paquete com.chaskifood.app."
+            )
+        }
+
+        val signingFile = File(signingPropertiesPath.get())
+        if (!signingFile.isFile) {
+            throw GradleException(
+                "Falta keystore.properties. Copia keystore.properties.example, completa los datos " +
+                    "de tu clave de subida y conserva ambos secretos fuera de Git."
+            )
+        }
+        val signing = Properties().apply { signingFile.inputStream().use(::load) }
+        val required = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+        val missing = required.filter { signing.getProperty(it).isNullOrBlank() }
+        if (missing.isNotEmpty()) {
+            throw GradleException("Faltan propiedades de firma Release: ${missing.joinToString()}.")
+        }
+        val keyStorePath = signing.getProperty("storeFile")
+        val keyStore = File(keyStorePath).let { if (it.isAbsolute) it else File(rootPath.get(), keyStorePath) }
+        if (!keyStore.isFile) {
+            throw GradleException("No existe la clave de subida indicada por storeFile: $keyStorePath")
+        }
+    }
+}
+val validateReleaseConfiguration = tasks.register<ValidateReleaseConfiguration>("validateReleaseConfiguration") {
+    rootPath.set(rootProject.layout.projectDirectory.asFile.absolutePath)
+    releaseJsonPath.set(layout.projectDirectory.file("src/release/google-services.json").asFile.absolutePath)
+    rootJsonPath.set(layout.projectDirectory.file("google-services.json").asFile.absolutePath)
+    signingPropertiesPath.set(releaseSigningPropertiesFile.absolutePath)
+}
+tasks.matching { it.name == "preReleaseBuild" || it.name == "processReleaseGoogleServices" }
+    .configureEach { dependsOn(validateReleaseConfiguration) }
+
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
@@ -104,6 +177,17 @@ android {
         buildConfigField("String", "ELIGIBILITY_API_BASE_URL", "\"https://unconfigured.invalid/\"")
     }
 
+    signingConfigs {
+        if (releaseSigningConfigured) {
+            create("release") {
+                storeFile = rootProject.file(releaseSigningProperties.getProperty("storeFile"))
+                storePassword = releaseSigningProperties.getProperty("storePassword")
+                keyAlias = releaseSigningProperties.getProperty("keyAlias")
+                keyPassword = releaseSigningProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             buildConfigField("String", "FIREBASE_MODE", "\"$chaskiFirebaseMode\"")
@@ -122,7 +206,12 @@ android {
         release {
             buildConfigField("String", "FIREBASE_MODE", "\"CONECTADO\"")
             buildConfigField("String", "EMULATOR_HOST", "\"\"")
-            buildConfigField("String", "CONNECTED_FIREBASE_PROJECT_ID", "\"\"")
+            buildConfigField("String", "CONNECTED_FIREBASE_PROJECT_ID", "\"$chaskiProductionProjectId\"")
+            buildConfigField("String", "API_BASE_URL", "\"$chaskiProductionApiBaseUrl\"")
+            buildConfigField("String", "ELIGIBILITY_API_BASE_URL", "\"$chaskiProductionApiBaseUrl\"")
+            if (releaseSigningConfigured) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             optimization {
                 enable = false
             }
