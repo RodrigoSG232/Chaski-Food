@@ -55,10 +55,10 @@ internal class FirebaseAssistantRepository @Inject constructor(
         catch (e: FirebaseFunctionsException) {
             throw AssistantUnavailable(when (e.code) {
                 FirebaseFunctionsException.Code.UNAUTHENTICATED -> "Inicia sesión para usar el asistente."
-                FirebaseFunctionsException.Code.PERMISSION_DENIED -> "Esta cuenta todavía no está habilitada para el piloto."
+                FirebaseFunctionsException.Code.PERMISSION_DENIED -> "No se pudo autorizar la consulta con tu cuenta."
                 FirebaseFunctionsException.Code.FAILED_PRECONDITION -> "El asistente todavía no está activado en este entorno."
                 FirebaseFunctionsException.Code.NOT_FOUND -> "El asistente aún no está publicado. Puedes continuar en Buscar."
-                FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED -> "Se alcanzó el límite diario del asistente. Puedes continuar en Buscar."
+                FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED -> "El servicio está ocupado temporalmente. Inténtalo más tarde."
                 else -> "El asistente no pudo responder. Prueba un nuevo mensaje o continúa en Buscar."
             }, retryable = e.code in setOf(FirebaseFunctionsException.Code.DEADLINE_EXCEEDED, FirebaseFunctionsException.Code.INTERNAL))
         } catch (_: Exception) {

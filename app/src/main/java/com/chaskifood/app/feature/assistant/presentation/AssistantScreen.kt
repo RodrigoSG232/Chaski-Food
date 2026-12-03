@@ -22,6 +22,7 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct: (String, String) -> Unit,
+    canBrowseProducts: Boolean = true,
     viewModel: AssistantViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
@@ -31,7 +32,7 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
     Scaffold(modifier = Modifier.imePadding(), topBar = {
         TopAppBar(title = { Text("Asistente Chaski") }, navigationIcon = {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
-        }, actions = { TextButton(onClick = onSearch) { Text("Buscar") } })
+        }, actions = { if (canBrowseProducts) TextButton(onClick = onSearch) { Text("Buscar") } })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             Text("Descubre comida del catálogo de Chaski Food.", style = MaterialTheme.typography.bodyMedium,
@@ -56,7 +57,7 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
                                     Text(offer.productName, fontWeight = FontWeight.SemiBold)
                                     Text(offer.storeName, style = MaterialTheme.typography.bodySmall)
                                     Text(String.format(Locale.forLanguageTag("es-PE"), "S/ %.2f", offer.priceMinor / 100.0))
-                                    TextButton(onClick = { onProduct(offer.storeId, offer.productId) }) { Text("Ver producto") }
+                                    if (canBrowseProducts) TextButton(onClick = { onProduct(offer.storeId, offer.productId) }) { Text("Ver producto") }
                                 }
                             }
                         }
@@ -72,7 +73,7 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
                         Text(error)
                         Row {
                             if (state.canRetry) TextButton(onClick = viewModel::retry, enabled = !state.sending) { Text("Reintentar") }
-                            TextButton(onClick = onSearch) { Text("Ir a Buscar") }
+                            if (canBrowseProducts) TextButton(onClick = onSearch) { Text("Ir a Buscar") }
                         }
                     }
                 }

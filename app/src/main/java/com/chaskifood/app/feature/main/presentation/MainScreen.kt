@@ -142,6 +142,7 @@ fun MainScreen(
             }
             composable(ChaskiTab.ACCOUNT.route) {
                 AccountScreen(
+                    onOpenAssistant = onOpenAssistant,
                     onRecoverPurchase = onRecoverPurchase,
                     onOpenMyPurchases = onOpenMyPurchases,
                     onOpenProfileInfo = onOpenProfileInfo,

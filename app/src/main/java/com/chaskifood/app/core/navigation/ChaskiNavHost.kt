@@ -609,6 +609,7 @@ fun ChaskiNavHost(
             }
             protectedComposable(access, navController, ChaskiDestinations.ASSISTANT) {
                 AssistantScreen(onBack = { navController.popBackStack() }, onSearch = { navController.openMainTab(FlowTab.Search) },
+                    canBrowseProducts = access.allows(ChaskiDestinations.CART),
                     onProduct = { storeId, productId ->
                         navController.navigate(ChaskiDestinations.PRODUCT_DETAIL.replace("{storeId}", Uri.encode(storeId))
                             .replace("{productId}", Uri.encode(productId))) { launchSingleTop = true }

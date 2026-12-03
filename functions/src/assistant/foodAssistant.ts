@@ -18,8 +18,6 @@ export const foodAssistant = onCall({region: "southamerica-west1", serviceAccoun
   // Never send emulator data to a paid AI provider or use real credentials in LOCAL.
   if (runtime.mode === "LOCAL" || process.env.FOOD_ASSISTANT_ENABLED !== "true")
     throw new HttpsError("failed-precondition", "El asistente todavía no está activado en este entorno.");
-  if (!process.env.FOOD_ASSISTANT_TEST_UID || request.auth.uid !== process.env.FOOD_ASSISTANT_TEST_UID)
-    throw new HttpsError("permission-denied", "Esta cuenta todavía no está habilitada para el piloto.");
   const app = getApps().find(a => a.name === "[DEFAULT]") ?? initializeRuntimeApp(runtime);
   if (app.options.projectId !== runtime.projectId) throw new HttpsError("unavailable", "Configuración no disponible.");
   try {

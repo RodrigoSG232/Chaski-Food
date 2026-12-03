@@ -26,12 +26,12 @@ test("replaying one send returns its saved answer without repeating the model; a
     (e: any) => e.code === "already-exists");
 });
 
-test("the eleventh daily request is refused before calling the provider", async () => {
+test("authenticated users have no former per-user or project daily caps; replies stay isolated by uid", async () => {
   const uid = `demo-${randomUUID()}`, before = modelCalls;
-  for (let i = 0; i < 10; i++) await answerAssistant(db, uid, request(), "demo-chaski-hu15", "gemini-test", sources);
-  await assert.rejects(answerAssistant(db, uid, request(), "demo-chaski-hu15", "gemini-test", sources),
-    (e: any) => e.code === "resource-exhausted");
-  assert.equal(modelCalls - before, 10);
+  const sameRequest = request();
+  for (let i = 0; i < 51; i++) await answerAssistant(db, uid, i === 0 ? sameRequest : request(), "demo-chaski-hu15", "gemini-test", sources);
+  await answerAssistant(db, `other-${randomUUID()}`, sameRequest, "demo-chaski-hu15", "gemini-test", sources);
+  assert.equal(modelCalls - before, 52);
 });
 
 test("catalog projection excludes inactive products, inactive categories and cross-business configurations", async () => {
