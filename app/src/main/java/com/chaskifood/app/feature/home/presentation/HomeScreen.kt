@@ -155,6 +155,7 @@ fun HomeScreen(
                 onSelectAddress = onOpenLocations,
                 onRetry = availableStoresViewModel::retry,
                 onStoreClick = { onRestaurantClick(it.id) },
+                showDeliveryAddress = false,
                 modifier = Modifier.padding(
                     horizontal = ChaskiDimens.ScreenPadding,
                     vertical = ChaskiDimens.SpacingLg,

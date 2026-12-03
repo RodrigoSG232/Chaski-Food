@@ -47,6 +47,7 @@ fun AvailableStoresContent(
     onStoreClick: (DiscoverableStore) -> Unit,
     modifier: Modifier = Modifier,
     showTitle: Boolean = true,
+    showDeliveryAddress: Boolean = true,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -91,15 +92,17 @@ fun AvailableStoresContent(
                 isError = true,
             )
             is AvailableStoresUiState.Success -> {
-                val addressLabel = state.selectedAddress.label.takeIf { it.isNotBlank() }
-                Text(
-                    text = if (addressLabel == null) "Entrega en: ${state.selectedAddress.addressText}"
-                        else "Para $addressLabel: ${state.selectedAddress.addressText}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (showDeliveryAddress) {
+                    val addressLabel = state.selectedAddress.label.takeIf { it.isNotBlank() }
+                    Text(
+                        text = if (addressLabel == null) "Entrega en: ${state.selectedAddress.addressText}"
+                            else "Para $addressLabel: ${state.selectedAddress.addressText}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 state.stores.forEach { store ->
                     AvailableStoreCard(store = store, onClick = { onStoreClick(store) }, rating = state.ratings[store.id])
                 }
