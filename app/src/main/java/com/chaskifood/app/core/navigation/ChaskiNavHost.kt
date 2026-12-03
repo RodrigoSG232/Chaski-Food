@@ -610,6 +610,10 @@ fun ChaskiNavHost(
             protectedComposable(access, navController, ChaskiDestinations.ASSISTANT) {
                 AssistantScreen(onBack = { navController.popBackStack() }, onSearch = { navController.openMainTab(FlowTab.Search) },
                     canBrowseProducts = access.allows(ChaskiDestinations.CART),
+                    onSelectAddress = { navController.navigate(ChaskiDestinations.ADDRESS_BOOK) { launchSingleTop = true } },
+                    onStore = { storeId ->
+                        navController.navigate(ChaskiDestinations.RESTAURANT_DETAIL.replace("{storeId}", Uri.encode(storeId))) { launchSingleTop = true }
+                    },
                     onProduct = { storeId, productId ->
                         navController.navigate(ChaskiDestinations.PRODUCT_DETAIL.replace("{storeId}", Uri.encode(storeId))
                             .replace("{productId}", Uri.encode(productId))) { launchSingleTop = true }

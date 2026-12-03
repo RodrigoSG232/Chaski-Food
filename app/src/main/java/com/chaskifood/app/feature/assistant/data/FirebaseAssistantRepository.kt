@@ -24,12 +24,14 @@ internal class FirebaseAssistantRepository @Inject constructor(
         if (opened.uid == null) throw AssistantUnavailable("Inicia sesión para usar el asistente.")
         try {
             val result = withTimeoutOrNull(40_000) {
-                functions.getHttpsCallable("foodAssistant").call(mapOf(
-                    "requestId" to request.requestId, "body" to request.text,
-                    "history" to request.history.takeLast(8).map { mapOf(
+                functions.getHttpsCallable("foodAssistant").call(buildMap<String, Any> {
+                    put("requestId", request.requestId); put("body", request.text)
+                    request.addressId?.let { put("addressId", it) }
+                    request.addressVersion?.let { put("addressVersion", it) }
+                    put("history", request.history.takeLast(8).map { mapOf(
                         "role" to if (it.fromUser) "user" else "assistant", "text" to it.text.take(1500),
-                    ) },
-                )).await()
+                    ) })
+                }).await()
             } ?: throw AssistantUnavailable("La consulta tardó demasiado. Puedes reintentar o seguir en Buscar.", retryable = true)
             if (!sessions.isCurrent(opened)) throw AssistantUnavailable("La sesión cambió. Vuelve a abrir el asistente.")
             val data = result.data as? Map<*, *> ?: error("Invalid assistant response")
@@ -49,14 +51,29 @@ internal class FirebaseAssistantRepository @Inject constructor(
                 require(price.isFinite() && price > 0 && price <= 9_007_199_254_740_991.0 && price == price.toLong().toDouble())
                 AssistantOffer(storeId, productId, field("storeName"), field("productName"), price.toLong())
             }
-            return AssistantAnswer(text, offers, mode == "GEMINI")
+            // Missing stores is compatible with replies cached before location-aware suggestions.
+            val rawStores = if (data.containsKey("stores")) data["stores"] as? List<*> ?: error("Invalid stores") else emptyList<Any>()
+            require(rawStores.size <= 5 && (rawStores.isEmpty() || offers.isEmpty()))
+            val stores = rawStores.map { raw ->
+                val s = raw as? Map<*, *> ?: error("Invalid store")
+                val id = s["storeId"] as? String ?: error("Missing store id")
+                val name = (s["name"] as? String)?.takeIf { it.isNotBlank() && it.length <= 100 } ?: error("Missing store name")
+                val distance = (s["distanceKm"] as? Number)?.toDouble() ?: error("Missing distance")
+                require(id.matches(Regex("[A-Za-z0-9_-]{1,128}")) && distance.isFinite() && distance >= 0)
+                AssistantStore(id, name, distance)
+            }
+            return AssistantAnswer(text, offers, mode == "GEMINI", stores)
         } catch (c: CancellationException) { throw c }
         catch (e: AssistantUnavailable) { throw e }
         catch (e: FirebaseFunctionsException) {
             throw AssistantUnavailable(when (e.code) {
                 FirebaseFunctionsException.Code.UNAUTHENTICATED -> "Inicia sesión para usar el asistente."
                 FirebaseFunctionsException.Code.PERMISSION_DENIED -> "No se pudo autorizar la consulta con tu cuenta."
-                FirebaseFunctionsException.Code.FAILED_PRECONDITION -> "El asistente todavía no está activado en este entorno."
+                FirebaseFunctionsException.Code.FAILED_PRECONDITION -> when ((e.details as? Map<*, *>)?.get("code")) {
+                    "ADDRESS_REQUIRED" -> "Selecciona una dirección guardada para consultar locales con cobertura."
+                    "ADDRESS_CHANGED" -> "La dirección se actualizó. Vuelve a seleccionarla y envía un nuevo mensaje."
+                    else -> "El asistente todavía no está activado en este entorno."
+                }
                 FirebaseFunctionsException.Code.NOT_FOUND -> "El asistente aún no está publicado. Puedes continuar en Buscar."
                 FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED -> "El servicio está ocupado temporalmente. Inténtalo más tarde."
                 else -> "El asistente no pudo responder. Prueba un nuevo mensaje o continúa en Buscar."

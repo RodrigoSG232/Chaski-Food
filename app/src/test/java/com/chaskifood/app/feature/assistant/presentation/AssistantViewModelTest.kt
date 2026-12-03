@@ -2,6 +2,9 @@ package com.chaskifood.app.feature.assistant.presentation
 
 import androidx.lifecycle.ViewModelStore
 import com.chaskifood.app.feature.assistant.domain.*
+import com.chaskifood.app.core.common.ApiResult
+import com.chaskifood.app.feature.address.domain.model.*
+import com.chaskifood.app.feature.address.domain.repository.AddressRepository
 import com.chaskifood.app.feature.cart.data.CartSession
 import com.chaskifood.app.feature.cart.data.CartSessionSource
 import kotlinx.coroutines.CompletableDeferred
@@ -24,6 +27,17 @@ class AssistantViewModelTest {
         override val sessions = MutableStateFlow(CartSession("buyer", 1))
         override fun current() = sessions.value
     }
+    private class Addresses : AddressRepository {
+        private val home = Address("home", "Casa", "Dirección guardada", AddressCoordinates(-12.05, -77.03), "", "", 1, 2)
+        val books = MutableStateFlow<AddressBookState>(AddressBookState.Ready(AddressBook("buyer",
+            listOf(home, home.copy(id = "work", label = "Trabajo")), "work", "home")))
+        override fun observeAddressBook() = books
+        override suspend fun createAddress(draft: AddressDraft, operationId: String): ApiResult<Address> = error("unused")
+        override suspend fun updateAddress(addressId: String, draft: AddressDraft, operationId: String): ApiResult<Address> = error("unused")
+        override suspend fun deleteAddress(addressId: String, replacementDefaultAddressId: String?, operationId: String): ApiResult<Unit> = error("unused")
+        override suspend fun setDefaultAddress(addressId: String, operationId: String): ApiResult<Unit> = error("unused")
+        override suspend fun selectAddress(addressId: String): ApiResult<Unit> = error("unused")
+    }
     @Test fun `network retry preserves the request id to avoid duplicate paid calls`() = runTest {
         val requests = mutableListOf<AssistantRequest>()
         val repo = object : AssistantRepository {
@@ -33,19 +47,42 @@ class AssistantViewModelTest {
                 return AssistantAnswer("Una sugerencia.", emptyList(), true)
             }
         }
-        val vm = AssistantViewModel(repo, Sessions()).also { models.put("vm", it) }
+        val vm = AssistantViewModel(repo, Sessions(), Addresses()).also { models.put("vm", it) }
+        runCurrent()
         vm.send("Pollo"); runCurrent(); vm.retry(); runCurrent()
         assertEquals(2, requests.size); assertEquals(requests[0].requestId, requests[1].requestId)
+        assertEquals("home", requests[0].addressId); assertEquals(2L, requests[0].addressVersion)
         assertEquals(2, vm.state.value.messages.size); assertNull(vm.state.value.error)
     }
     @Test fun `a session change clears the conversation and suppresses the previous reply`() = runTest {
         val gate = CompletableDeferred<AssistantAnswer>()
         val repo = object : AssistantRepository { override suspend fun send(request: AssistantRequest) = gate.await() }
         val sessions = Sessions()
-        val vm = AssistantViewModel(repo, sessions).also { models.put("vm", it) }
+        val vm = AssistantViewModel(repo, sessions, Addresses()).also { models.put("vm", it) }
+        runCurrent()
         vm.send("Pollo"); runCurrent()
         sessions.sessions.value = CartSession("other", 2); runCurrent()
         gate.complete(AssistantAnswer("Respuesta vieja", emptyList(), true)); runCurrent()
         assertTrue(vm.state.value.messages.isEmpty()); assertFalse(vm.state.value.sending)
+    }
+    @Test fun `changing the selected address discards old replies and the next send uses the new context`() = runTest {
+        val first = CompletableDeferred<AssistantAnswer>()
+        val requests = mutableListOf<AssistantRequest>()
+        val repo = object : AssistantRepository {
+            override suspend fun send(request: AssistantRequest): AssistantAnswer {
+                requests += request
+                return if (requests.size == 1) first.await() else AssistantAnswer("Locales de la nueva dirección", emptyList(), true)
+            }
+        }
+        val addresses = Addresses()
+        val vm = AssistantViewModel(repo, Sessions(), addresses).also { models.put("vm", it) }
+        runCurrent(); vm.send("Locales abiertos"); runCurrent()
+        val book = (addresses.books.value as AddressBookState.Ready).book
+        addresses.books.value = AddressBookState.Ready(book.copy(selectedAddressId = "work")); runCurrent()
+        first.complete(AssistantAnswer("Respuesta vieja", emptyList(), true)); runCurrent()
+        assertTrue(vm.state.value.messages.isEmpty()); assertFalse(vm.state.value.sending)
+        vm.send("Locales abiertos"); runCurrent()
+        assertEquals("work", requests.last().addressId); assertTrue(requests.last().history.isEmpty())
+        assertEquals("Locales de la nueva dirección", vm.state.value.messages.last().text)
     }
 }

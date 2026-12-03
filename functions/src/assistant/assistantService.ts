@@ -25,15 +25,17 @@ export async function answerAssistant(db: Firestore, uid: string, request: Assis
   });
   if (previous) return previous;
   try {
-    const catalog = await sources.catalog(db, new Date(now));
-    const result = catalog.length ? await sources.recommend(projectId, model, request, catalog) : {
-      answer: "Por ahora no encontré productos disponibles en la muestra de locales abiertos. Revisa Buscar para comprobar la oferta de tu dirección.", offers: [],
+    const catalog = await sources.catalog(db, new Date(now), uid, request);
+    const available = catalog.stores.length > 0;
+    const result = available ? await sources.recommend(projectId, model, request, catalog) : {
+      answer: "No encontré locales abiertos con cobertura para tu dirección en la muestra consultada. Puedes revisar más opciones en Buscar o cambiar la dirección seleccionada.", offers: [], stores: [],
     };
-    const reply: AssistantReply = {contractVersion: 1, mode: catalog.length ? "GEMINI" : "CATALOG", ...result, generatedAtEpochMillis: Date.now()};
+    const reply: AssistantReply = {contractVersion: 1, mode: available ? "GEMINI" : "CATALOG", ...result, generatedAtEpochMillis: Date.now()};
     await ref.update({status: "DONE", reply});
     return reply;
   } catch (error) {
     await ref.update({status: "FAILED"}).catch(() => {});
+    if (error instanceof HttpsError) throw error;
     // No prompts, model output, tokens, account IDs or provider response bodies in logs.
     const code = error instanceof Error && /^(VERTEX_\d{3}|INVALID_MODEL_RESPONSE|EMPTY_MODEL_RESPONSE|MODEL_NOT_CONFIGURED)$/.test(error.message)
       ? error.message : error instanceof Error && error.name === "TimeoutError" ? "VERTEX_TIMEOUT" : "ASSISTANT_FAILED";
