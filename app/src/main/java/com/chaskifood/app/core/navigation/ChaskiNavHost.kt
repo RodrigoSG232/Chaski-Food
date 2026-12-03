@@ -5,6 +5,7 @@ import com.chaskifood.app.feature.dashboard.presentation.DashboardScreen
 import com.chaskifood.app.feature.assistant.presentation.AssistantScreen
 import com.chaskifood.app.feature.orders.presentation.BuyerOrderDetailScreen
 import com.chaskifood.app.feature.orders.presentation.MyOrdersScreen
+import com.chaskifood.app.feature.orderassistant.presentation.OrderAssistantScreen
 
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -635,9 +636,14 @@ fun ChaskiNavHost(
                 val notificationRefresh by it.savedStateHandle.getStateFlow<String?>("notificationRefresh",null).collectAsStateWithLifecycle()
                 BuyerOrderDetailScreen(onBack = { navController.popBackStack() },notificationRefresh=notificationRefresh,
                     onTrack = { orderId -> navController.navigateToOrderTracking(orderId) },
+                    onAssistant = { orderId -> navController.navigateToOrderAssistant(orderId) },
                     onReport = { orderId, status, outcome -> navController.navigateToOrderIncidents(orderId, status, outcome, null) },
                     onRate = { orderId -> navController.navigate(ChaskiDestinations.ORDER_RATING.replace("{orderId}", Uri.encode(orderId))) {
                         launchSingleTop = true } })
+            }
+            protectedComposable(access, navController, ChaskiDestinations.ORDER_ASSISTANT,
+                arguments = listOf(navArgument("orderId") { type = NavType.StringType })) {
+                OrderAssistantScreen(onBack = { navController.popBackStack() })
             }
             protectedComposable(access, navController, ChaskiDestinations.CHECKOUT) {
                 RealCheckoutScreen(
@@ -754,6 +760,10 @@ private fun androidx.navigation.NavHostController.navigateToOrderTracking(orderI
 
 private fun androidx.navigation.NavHostController.navigateToOrderDetail(orderId: String) {
     navigate(ChaskiDestinations.ORDER_DETAIL.replace("{orderId}", Uri.encode(orderId))) { launchSingleTop = true }
+}
+
+private fun androidx.navigation.NavHostController.navigateToOrderAssistant(orderId: String) {
+    navigate(ChaskiDestinations.ORDER_ASSISTANT.replace("{orderId}", Uri.encode(orderId))) { launchSingleTop = true }
 }
 
 private fun androidx.navigation.NavHostController.navigateToOrderIncidents(orderId: String, status: String, outcome: String?, storeId: String?) {

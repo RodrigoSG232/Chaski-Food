@@ -170,7 +170,8 @@ class AccessNavigationPolicyTest {
     }
 
     @Test fun `HU17 compras propias en cualquier experiencia sin conceder compras nuevas`() {
-        val personal = listOf(ChaskiDestinations.MY_ORDERS, ChaskiDestinations.ORDER_DETAIL)
+        val personal = listOf(ChaskiDestinations.MY_ORDERS, ChaskiDestinations.ORDER_DETAIL,
+            ChaskiDestinations.ORDER_ASSISTANT)
         for (access in listOf(resolved(), resolved(owner()), resolved(owner(AccessBusinessStatus.SUSPENDED)),
             resolved(stores = listOf("one"), manager = true), resolved(admin = true))) {
             for (route in personal) assertTrue(route, AccessNavigationPolicy.allows(access, route))

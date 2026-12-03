@@ -48,12 +48,14 @@ import com.chaskifood.app.ui.theme.*
 fun BuyerOrderDetailScreen(onBack: () -> Unit, notificationRefresh: String? = null, onTrack: (String) -> Unit = {},
     onRate: (String) -> Unit = {},
     onReport: (String, String, String?) -> Unit = { _, _, _ -> },
+    onAssistant: (String) -> Unit = {},
     viewModel: BuyerOrderDetailViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(notificationRefresh) { if (notificationRefresh != null) viewModel.refreshFromNotification() }
     // D-A7: no continuous tracking here; the detail refreshes when shown again (e.g. back from the tracking screen).
     LifecycleResumeEffect(viewModel) { viewModel.refresh(); onPauseOrDispose { } }
-    BuyerOrderDetailContent(state, onBack, onRefresh = viewModel::refresh, onCancel = viewModel::cancel, onTrack = onTrack, onRate = onRate, onReport = onReport)
+    BuyerOrderDetailContent(state, onBack, onRefresh = viewModel::refresh, onCancel = viewModel::cancel,
+        onTrack = onTrack, onRate = onRate, onReport = onReport, onAssistant = onAssistant)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,7 +63,8 @@ fun BuyerOrderDetailScreen(onBack: () -> Unit, notificationRefresh: String? = nu
 internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () -> Unit, onRefresh: () -> Unit,
     onCancel: () -> Unit = {},
     onTrack: (String) -> Unit = {}, onRate: (String) -> Unit = {},
-    onReport: (String, String, String?) -> Unit = { _, _, _ -> }) {
+    onReport: (String, String, String?) -> Unit = { _, _, _ -> },
+    onAssistant: (String) -> Unit = {}) {
     val detail = state.detail
     var confirmCancellation by remember { mutableStateOf(false) }
     if (confirmCancellation) AlertDialog(onDismissRequest = { confirmCancellation = false },
@@ -80,7 +83,7 @@ internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () 
                 state.notFound -> OrdersMessage(Icons.Filled.SearchOff, "No encontramos este pedido",
                     "Puede que no exista o que no pertenezca a esta cuenta.", "Volver a mis pedidos", ChaskiButtonVariant.Outlined, onBack)
                 detail != null -> DetailBody(detail, state.message, state.notice, state.cancelling, onRefresh,
-                    { confirmCancellation = true }, onTrack, onRate, onReport, state.cancellationOption)
+                    { confirmCancellation = true }, onTrack, onRate, onReport, onAssistant, state.cancellationOption)
                 state.message != null -> OrdersMessage(Icons.Filled.WifiOff, "No pudimos cargar el pedido", state.message,
                     "Reintentar", ChaskiButtonVariant.Primary, onRefresh)
                 else -> OrdersLoading("Cargando el pedido…")
@@ -94,6 +97,7 @@ private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: Strin
     onRetry: () -> Unit, onCancel: () -> Unit,
     onTrack: (String) -> Unit, onRate: (String) -> Unit = {},
     onReport: (String, String, String?) -> Unit = { _, _, _ -> },
+    onAssistant: (String) -> Unit = {},
     cancellationOption: BuyerCancellationOption = buyerCancellationOption(detail.summary.status, detail.summary.deliveryOutcome)) {
     val summary = detail.summary
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(ChaskiDimens.SpacingLg),
@@ -123,6 +127,10 @@ private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: Strin
         // D-A1/D-A7: summary only; live tracking (map, ETA, rider) lives in its own screen with the real orderId.
         if (summary.status in setOf("PENDING_CONFIRMATION", "PREPARING", "READY_FOR_PICKUP", "IN_DELIVERY"))
             item("track") { ChaskiButton("Seguir pedido", onClick = { onTrack(summary.orderId) }) }
+        item("assistant") {
+            ChaskiButton("Consultar al asistente", onClick = { onAssistant(summary.orderId) },
+                variant = ChaskiButtonVariant.Outlined)
+        }
         // HU27: the rating screen asks the server for eligibility (window, already rated); here only COMPLETED opens it.
         // HU26: report or consult incidents; the server decides type/window, the screen only offers the valid ones.
         // HU18: fuera de PENDING_CONFIRMATION no hay cancelación; se explica y se ofrece HU26 si su matriz lo permite.

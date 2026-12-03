@@ -53,6 +53,7 @@ object ChaskiDestinations {
     /** HU17: compras personales; «Mis compras» en Cuenta para experiencias comerciales. */
     const val MY_ORDERS = "my_orders"
     const val ORDER_DETAIL = "order_detail/{orderId}"
+    const val ORDER_ASSISTANT = "order_assistant/{orderId}"
     const val STORE_OPERATIONS = "store_operations"
     const val MANAGE_CATALOG = "manage_catalog"
     const val STORE_PRODUCT_CONFIGURATION = "store_product_configuration"
