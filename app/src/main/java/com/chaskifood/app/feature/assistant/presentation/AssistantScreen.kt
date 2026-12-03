@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -34,7 +35,16 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
     Scaffold(modifier = Modifier.imePadding(), topBar = {
         TopAppBar(title = { Text("Asistente Chaski") }, navigationIcon = {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
-        }, actions = { if (canBrowseProducts) TextButton(onClick = onSearch) { Text("Buscar") } })
+        }, actions = {
+            TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                tooltip = { PlainTooltip { Text("Nueva conversación") } }, state = rememberTooltipState()) {
+                IconButton(onClick = viewModel::newConversation,
+                    enabled = state.messages.isNotEmpty() || state.input.isNotEmpty() || state.error != null || state.sending) {
+                    Icon(Icons.Filled.AddComment, contentDescription = "Nueva conversación")
+                }
+            }
+            if (canBrowseProducts) TextButton(onClick = onSearch) { Text("Buscar") }
+        })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             if (state.loadingAddress || state.selectedAddress == null) {
