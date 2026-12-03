@@ -1,0 +1,15 @@
+node_modules/
+lib/
+.env*
+.secret*
+coverage/
+*.log
+*.tsbuildinfo
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*.json
+*service-account*.json
+*serviceAccount*.json
+*firebase-adminsdk*.json

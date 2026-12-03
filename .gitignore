@@ -40,6 +40,7 @@ local.properties
 # Signing files (Release Keys)
 *.jks
 *.keystore
+keystore.properties
 
 # Log files
 *.log
