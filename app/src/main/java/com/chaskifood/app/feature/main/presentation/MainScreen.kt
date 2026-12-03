@@ -8,6 +8,18 @@ import com.chaskifood.app.core.navigation.LocalNavigationAccess
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material3.FabPosition
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -16,6 +28,7 @@ import com.chaskifood.app.feature.business.presentation.CommercialHomeScreen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -31,6 +44,7 @@ import com.chaskifood.app.feature.search.presentation.OfferSearchViewModel
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.chaskifood.app.ui.theme.ChaskiSurface
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MainScreen(
     modifier: Modifier = Modifier,
@@ -79,6 +93,8 @@ fun MainScreen(
     val resolved = access?.current()?.takeIf { it.origin == observed?.origin }?.resolution as? AccessResolution.Resolved
     val experience = resolved?.experience ?: CommercialExperience.CLIENT
     val commercial = experience != CommercialExperience.CLIENT
+    val showAssistant = (access == null || access.allows(ChaskiDestinations.ASSISTANT)) && !WindowInsets.isImeVisible
+    val assistantBottomPadding = if (showAssistant) 80.dp else 0.dp
     val localCount = resolved?.capabilities?.grants.orEmpty().filter { it.capability == AccessCapability.READ_STORE_ORDERS }
         .mapNotNull { it.scope as? AccessScope.Store }.distinct().size
     val homeLabel = if (experience == CommercialExperience.OWNER) "Mi negocio" else if (localCount > 1) "Mis locales" else "Mi local"
@@ -99,6 +115,19 @@ fun MainScreen(
         modifier = modifier,
         containerColor = ChaskiSurface,
         bottomBar = { if (commercial) CommercialBottomNav(navController, homeLabel) else ChaskiBottomNav(navController = navController) },
+        floatingActionButtonPosition = FabPosition.End,
+        floatingActionButton = {
+            if (showAssistant) FloatingActionButton(
+                onClick = onOpenAssistant,
+                modifier = Modifier.size(56.dp),
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp, pressedElevation = 6.dp),
+            ) {
+                Icon(Icons.Filled.SmartToy, contentDescription = "Abrir Asistente Chaski", modifier = Modifier.size(26.dp))
+            }
+        },
     ) { innerPadding ->
         NavHost(
             navController = navController,
@@ -107,7 +136,7 @@ fun MainScreen(
         ) {
             composable(ChaskiTab.HOME.route) {
                 if (commercial) CommercialHomeScreen(onOpenManageStores, onOpenManageCatalog, onOpenSelectedHours, onOpenSelectedOffers,
-                    onOrders = onOpenStoreOrders,onDashboard=onOpenDashboard)
+                    onOrders = onOpenStoreOrders,onDashboard=onOpenDashboard, bottomContentPadding = assistantBottomPadding)
                 else if (access == null || access.allows(ChaskiDestinations.CART)) {
                     val offerSearch: OfferSearchViewModel = hiltViewModel(mainOwner)
                     val offerSearchState by offerSearch.uiState.collectAsStateWithLifecycle()
@@ -125,7 +154,7 @@ fun MainScreen(
                     onRestaurantClick = onRestaurantClick,
                     onOpenLocations = onOpenLocations,
                     onOpenCart = onOpenCart,
-                    onOpenAssistant = onOpenAssistant,
+                    bottomContentPadding = assistantBottomPadding,
                     cartUnits = cartUnits,
                 ) } else EmptyState("Utiliza Cuenta para acceder a tus funciones autorizadas.")
             }
@@ -135,14 +164,15 @@ fun MainScreen(
                     onStoreClick = onRestaurantClick,
                     onProductClick = onProductClick,
                     onSelectAddress = onOpenLocations,
+                    bottomContentPadding = assistantBottomPadding,
                 ) else EmptyState("Las compras nuevas no están habilitadas para esta cuenta.")
             }
             composable(ChaskiTab.ORDERS.route) {
-                if (!commercial) OrdersScreen(onOpenOrder = onOpenOrder)
+                if (!commercial) OrdersScreen(onOpenOrder = onOpenOrder, bottomContentPadding = assistantBottomPadding)
             }
             composable(ChaskiTab.ACCOUNT.route) {
                 AccountScreen(
-                    onOpenAssistant = onOpenAssistant,
+                    bottomContentPadding = assistantBottomPadding,
                     onRecoverPurchase = onRecoverPurchase,
                     onOpenMyPurchases = onOpenMyPurchases,
                     onOpenProfileInfo = onOpenProfileInfo,

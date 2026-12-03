@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.HorizontalDivider
@@ -52,6 +51,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.tooling.preview.Preview
@@ -75,7 +75,7 @@ fun AccountScreen(
     onOpenLocations: () -> Unit,
     onRecoverPurchase: () -> Unit = {},
     onOpenMyPurchases: () -> Unit = {},
-    onOpenAssistant: () -> Unit = {},
+    bottomContentPadding: Dp = 0.dp,
     onOpenBusiness: () -> Unit = {},
     onOpenStoreOperations: () -> Unit = {},
     onOpenManageCatalog: () -> Unit = {},
@@ -114,7 +114,7 @@ fun AccountScreen(
         { authorize { viewModel.checkBeforeSignOut(warn = { unsent = it }) {
             viewModel.signOut { protected -> ProfileViewModel.warnIfUnprotected(context, protected); onSignOut() } } } },
         modifier, onRecoverPurchase, onOpenMyPurchases, onOpenAdminPickupIncidents, onOpenAdminCollectionReviews,
-        onOpenAdminOrderIncidents = onOpenAdminOrderIncidents, onOpenAssistant = onOpenAssistant,
+        onOpenAdminOrderIncidents = onOpenAdminOrderIncidents, bottomContentPadding = bottomContentPadding,
         verification = verification, onResendVerification = verificationModel::resend, onConfirmVerified = verificationModel::confirmVerified)
 }
 
@@ -137,14 +137,14 @@ internal fun AccountContent(
     verification: com.chaskifood.app.feature.auth.presentation.EmailVerificationUiState? = null,
     onResendVerification: () -> Unit = {},
     onConfirmVerified: () -> Unit = {},
-    onOpenAssistant: () -> Unit = {},
+    bottomContentPadding: Dp = 0.dp,
 ) {
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(ChaskiBackground)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = ChaskiDimens.ScreenPadding),
+            .padding(start = ChaskiDimens.ScreenPadding, end = ChaskiDimens.ScreenPadding, bottom = bottomContentPadding),
     ) {
         Spacer(Modifier.height(ChaskiDimens.SpacingLg))
 
@@ -168,8 +168,6 @@ internal fun AccountContent(
 
         // SECCIÓN PERFIL
         SectionHeader(title = stringResource(R.string.section_profile))
-        AccountMenuItem(icon = Icons.Filled.SmartToy, title = "Asistente Chaski",
-            subtitle = "Recomendaciones de comida y locales", onClick = onOpenAssistant)
         // HU34 (Pencil NREZQ «Cuenta · estado del correo»): only accounts with an unverified email see this block.
         if (currentUser != null && !currentUser.email.isNullOrBlank() && !currentUser.emailVerified && verification?.verified != true) {
             Text("Tu correo aún no está verificado. Verifícalo para recibir los accesos comerciales que te asignen.",

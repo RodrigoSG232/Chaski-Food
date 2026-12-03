@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.DeliveryDining
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.chaskifood.app.R
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -82,7 +82,7 @@ fun HomeScreen(
     onRestaurantClick: (String) -> Unit = {},
     onOpenLocations: () -> Unit = {},
     onOpenCart: () -> Unit = {},
-    onOpenAssistant: () -> Unit = {},
+    bottomContentPadding: Dp = 0.dp,
     cartUnits: Long? = null,
     availableStoresViewModel: AvailableStoresViewModel = hiltViewModel(),
     /** HU12 D: the shared search state (same loaded offer as Buscar); null in previews/tests without discovery. */
@@ -97,7 +97,7 @@ fun HomeScreen(
         modifier = modifier
             .fillMaxSize()
             .background(ChaskiBackground),
-        contentPadding = PaddingValues(bottom = ChaskiDimens.SpacingXxl),
+        contentPadding = PaddingValues(bottom = ChaskiDimens.SpacingXxl + bottomContentPadding),
     ) {
         item(key = "appbar") {
             HomeAppBar(
@@ -122,13 +122,6 @@ fun HomeScreen(
         }
         item(key = "search-entry") {
             SearchEntryCard(onOpenSearch, Modifier.padding(horizontal = ChaskiDimens.ScreenPadding).padding(top = ChaskiDimens.SpacingLg))
-        }
-        item(key = "assistant-entry") {
-            TextButton(onClick = onOpenAssistant, modifier = Modifier.fillMaxWidth().padding(horizontal = ChaskiDimens.ScreenPadding)) {
-                Icon(Icons.Filled.SmartToy, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Asistente Chaski · ¿Qué se te antoja?")
-            }
         }
         // HU12 D: sections only appear with valid content from the loaded offer; loading/error/coverage states stay in
         // the existing AvailableStoresContent below, so nothing is invented while the offer is not available.

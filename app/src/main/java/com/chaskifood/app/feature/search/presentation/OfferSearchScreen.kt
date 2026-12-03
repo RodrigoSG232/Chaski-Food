@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.ContentScale
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
@@ -58,6 +59,7 @@ fun OfferSearchScreen(
     onSelectAddress: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: OfferSearchViewModel = hiltViewModel(),
+    bottomContentPadding: Dp = 0.dp,
 ) {
     val state by collectChaskiState(viewModel.uiState)
     // HU13: the filter dialog stays open across rotation; its draft is saved inside the dialog.
@@ -73,6 +75,7 @@ fun OfferSearchScreen(
         modifier = modifier,
         onOpenFilters = { showFilters = true },
         onResetFilters = viewModel::resetFilters,
+        bottomContentPadding = bottomContentPadding,
     )
     val content = state as? OfferSearchUiState.Content
     if (showFilters && content != null) OfferFilterDialog(
@@ -97,6 +100,7 @@ fun OfferSearchContent(
     modifier: Modifier = Modifier,
     onOpenFilters: () -> Unit = {},
     onResetFilters: () -> Unit = {},
+    bottomContentPadding: Dp = 0.dp,
 ) {
     when (state) {
         OfferSearchUiState.Loading -> SearchMessage("Buscando oferta disponible…", modifier)
@@ -121,7 +125,7 @@ fun OfferSearchContent(
         )
         is OfferSearchUiState.Content -> LazyColumn(
             modifier = modifier.fillMaxSize().background(ChaskiBackground),
-            contentPadding = PaddingValues(bottom = ChaskiDimens.SpacingXxl),
+            contentPadding = PaddingValues(bottom = ChaskiDimens.SpacingXxl + bottomContentPadding),
             verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd),
         ) {
             if (state.freshness != com.chaskifood.app.feature.search.domain.OfferFreshness.Live) item(key = "freshness") {
