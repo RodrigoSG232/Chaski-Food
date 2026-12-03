@@ -85,3 +85,5 @@ app/google-services.json
 *.backup.json
 # N1: manifiestos de dry-run de la migración (configId y hashes; revisables, no versionados)
 *.migration-manifest.json
+
+/CONTEXTO_IA_PARA_COMPANERO.md
