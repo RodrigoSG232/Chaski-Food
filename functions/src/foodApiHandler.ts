@@ -13,6 +13,8 @@ import { CollectionReconciliationService } from "./orders/collectionReconciliati
 import { parseReconciliationCommand } from "./orders/collectionReconciliationPolicy";
 import { requireFoodAdmin } from "./orders/adminAccess";
 import { BusinessSuspensionService, parseSuspensionCommand } from "./admin/businessSuspensionService";
+import { StoreLifecycleService } from "./stores/storeLifecycleService";
+import { parseAdminStatusCommand, parseCreateStoreCommand, parseOwnerStatusCommand } from "./stores/storeLifecyclePolicy";
 import { parsePickupUnlockRequest, parsePickupVerificationRequest } from "./orders/pickupSecurityPolicy";
 import { RiderActivation } from "./integration/riderActivation";
 import { BuyerOrdersReader } from "./orders/buyerOrdersReader";
@@ -135,6 +137,32 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
             .json({ error: error.status === 403 ? "ACCESS_DENIED" : "AUTHORIZATION_UNAVAILABLE" });
           else if (error instanceof URIError) response.status(404).json({ error: "ORDER_NOT_FOUND" });
           else response.status(503).json({ error: "PICKUP_SECURITY_UNAVAILABLE" });
+        }
+        return;
+      }
+      // F8: store creation and status changes, serialized with the business suspension (see StoreLifecycleService).
+      const createStorePath = /^\/api\/v1\/stores\/?$/.test(request.path);
+      const ownerStatusPath = /^\/api\/v1\/stores\/([^/]+)\/status\/?$/.exec(request.path);
+      const adminStatusPath = /^\/api\/v1\/admin\/stores\/([^/]+)\/status\/?$/.exec(request.path);
+      if (createStorePath || ownerStatusPath || adminStatusPath) {
+        if (request.method !== "POST") { response.status(405).set("Allow", "POST").json({ error: "METHOD_NOT_ALLOWED" }); return; }
+        try {
+          if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+          const app = dependencies.app(runtime), auth = getAuth(app);
+          const actor = await verifyCommercialIdentity(auth, request.get("authorization"));
+          const service = new StoreLifecycleService(getFirestore(app), auth);
+          if (adminStatusPath) {
+            requireFoodAdmin(actor); // authorization before parsing
+            response.status(200).json(await service.setAdminStatus(actor, parseAdminStatusCommand(decodeURIComponent(adminStatusPath[1]), request.body)));
+          } else if (ownerStatusPath) {
+            response.status(200).json(await service.setOwnerStatus(actor, parseOwnerStatusCommand(decodeURIComponent(ownerStatusPath[1]), request.body)));
+          } else response.status(200).json(await service.create(actor, parseCreateStoreCommand(request.body)));
+        } catch (error) {
+          if (error instanceof AuthenticationRequired) response.status(401).json({ error: "AUTHENTICATION_REQUIRED" });
+          else if (error instanceof OrderHttpError) response.status(error.status).json({ error: error.code });
+          else if (error instanceof CommercialAccessError) response.status(error.status).json({ error: error.code });
+          else if (error instanceof URIError) response.status(404).json({ error: "STORE_NOT_FOUND" });
+          else response.status(503).json({ error: "STORE_LIFECYCLE_UNAVAILABLE" });
         }
         return;
       }
