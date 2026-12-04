@@ -479,6 +479,19 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
         }
         return;
       }
+      // F6 (DEC-HU34-11): verified-admin queue and detail of owner+manager conflicts (resolution: access/operations).
+      const accessConflictsPath = /^\/api\/v1\/admin\/access\/conflicts\/?$/.test(request.path);
+      const accessConflictPath = /^\/api\/v1\/admin\/access\/conflicts\/([^/]+)\/?$/.exec(request.path);
+      if (accessConflictsPath || accessConflictPath) {
+        if (request.method !== "GET") { response.status(405).set("Allow", "GET").json({ error: "METHOD_NOT_ALLOWED" }); return; }
+        const app = dependencies.app(runtime);
+        const actor = await verifyCommercialIdentity(getAuth(app), request.get("authorization"));
+        const service = new CommercialAccessService(getFirestore(app), getAuth(app));
+        response.status(200).json(accessConflictPath
+          ? await service.conflictDetail(actor, decodeURIComponent(accessConflictPath[1]))
+          : await service.listConflicts(actor, request.query?.cursor, request.query?.limit));
+        return;
+      }
       if (request.path.startsWith("/api/v1/access/")) {
         const app = dependencies.app(runtime);
         const actor = await verifyCommercialIdentity(getAuth(app), request.get("authorization"));
@@ -535,7 +548,7 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
       response.status(200).json({ ...result, checkedAt: new Date().toISOString() });
     } catch (error) {
       if (error instanceof AuthenticationRequired) response.status(401).json({ error: "AUTHENTICATION_REQUIRED" });
-      else if (error instanceof CommercialAccessError) response.status(error.status).json({ error: error.code });
+      else if (error instanceof CommercialAccessError) response.status(error.status).json({ error: error.code, ...(error.details ?? {}) });
       else if (error instanceof QuoteError) response.status(error.status).json({ error: error.code });
       else if (error instanceof InconsistentData) response.status(503).json({ error: "DATA_INCONSISTENT" });
       else if (error instanceof URIError) response.status(400).json({ error: "INVALID_STORE_ID" });
