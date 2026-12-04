@@ -368,6 +368,7 @@ fun ChaskiNavHost(
                         navController.navigate(ChaskiDestinations.ADMIN_PICKUP_INCIDENTS)
                     },
                     onOpenAdminOrderIncidents = { navController.navigate(ChaskiDestinations.ADMIN_ORDER_INCIDENTS) },
+                    onOpenAdminAccessConflicts = { navController.navigate(ChaskiDestinations.ADMIN_ACCESS_CONFLICTS) },
                     onOpenAdminCollectionReviews = {
                         navController.navigate(ChaskiDestinations.ADMIN_COLLECTION_REVIEWS)
                     },
@@ -456,6 +457,9 @@ fun ChaskiNavHost(
                 AdminAuditLogScreen(
                     onBack = { navController.popBackStack() },
                 )
+            }
+            protectedComposable(access, navController, ChaskiDestinations.ADMIN_ACCESS_CONFLICTS) {
+                com.chaskifood.app.feature.business.presentation.AdminAccessConflictsScreen(onBack = { navController.popBackStack() })
             }
             protectedComposable(access, navController, ChaskiDestinations.ADMIN_PICKUP_INCIDENTS) {
                 com.chaskifood.app.feature.orders.presentation.PickupIncidentsScreen(

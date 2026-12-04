@@ -12,6 +12,8 @@ import { requireFoodAdmin } from "../orders/adminAccess";
  * - Idempotency: the receipt `audit_logs/suspension_{operationId}` replays the original result; a reused operationId
  *   with another payload is rejected.
  * - Orders are never modified: accepted orders keep their flow; new orders are refused by eligibility (BUSINESS_SUSPENDED).
+ * - F8: store creation/activation (StoreLifecycleService) also writes the business document, so it can never interleave
+ *   with this transaction (a store inserted after the query would otherwise escape the cascade).
  */
 export const MAX_ACTIVE_STORES = 200;
 export type SuspensionCommand = { operationId: string; businessId: string; reason: string };

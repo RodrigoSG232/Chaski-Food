@@ -10,7 +10,16 @@ service firebase.storage {
       return signedIn()
         && firestore.exists(/databases/(default)/documents/business_requests/$(businessId))
         && firestore.get(/databases/(default)/documents/business_requests/$(businessId)).data.ownerUid == request.auth.uid
-        && firestore.get(/databases/(default)/documents/business_requests/$(businessId)).data.status == 'APPROVED';
+        && firestore.get(/databases/(default)/documents/business_requests/$(businessId)).data.status == 'APPROVED'
+        && withoutManagerRole();
+    }
+
+    // F5 (DEC-HU34-11): mismo criterio que firestore.rules. Propietario + responsable VERIFIED a la vez pierde también
+    // la gestión de imágenes comerciales. Índice sin contador (anterior a F5) => -1 => falla cerrado (ausente != 0).
+    function withoutManagerRole() {
+      let path = /databases/(default)/documents/commercial_access_index/$("uid_" + request.auth.uid);
+      return !firestore.exists(path)
+        || firestore.get(path).data.get('verifiedManagerAssignments', -1) == 0;
     }
 
     function validJpeg() {

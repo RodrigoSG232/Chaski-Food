@@ -1,5 +1,6 @@
 import { createDeliveryFailedIncident } from "../orders/orderIncidentService";
-import { applyDeliveryChatLifecycle, closesDeliveryChat, deliveryChatRef } from "../orders/deliveryChatService";
+import { applyDeliveryChatLifecycle, closesDeliveryChat, deliveryChatControlRef, deliveryChatRef } from "../orders/deliveryChatService";
+import { effectiveDeliveryChatEnabled } from "../orders/deliveryChatPolicy";
 import { FieldPath,Firestore,Timestamp } from "firebase-admin/firestore";
 import { OrderHttpError } from "../orders/orderRequest";
 import { decideCollection,publicCollectionReview,encodeRiderOrdersCursor,payloadHash,projectRiderOrder,RIDER_PAGE_MAX,RIDER_SCAN_BATCH,RIDER_SCAN_MAX,RiderOrdersCursor,RiderEvent,riderEventAllowedForPayment,riderOrderId,riderPaymentEligibility,RiderTracking } from "./riderIntegrationPolicy";
@@ -70,6 +71,10 @@ export class RiderIntegrationService{
       // HU25: read BEFORE any write whether this assignment's chat exists, so closing works even with the flag disabled.
       const chatExists=closesDeliveryChat(event.eventType)
         ?(await tx.get(deliveryChatRef(this.db,event.orderId,{id:event.assignmentId,version:event.assignmentVersion}))).exists:false;
+      // F7: opening needs env AND system_config/delivery_chat.enabled==true, read in THIS transaction (no cache). Closing
+      // never depends on either switch. The control document is only read for ASSIGNMENT_ACCEPTED with the env enabled.
+      const chatOpenAllowed=event.eventType==="ASSIGNMENT_ACCEPTED"&&this.deliveryChat
+        ?effectiveDeliveryChatEnabled(true,(await tx.get(deliveryChatControlRef(this.db))).data()):false;
       // A NEW assignment needs the store inside the current scope; in-flight deliveries keep their remaining events.
       if(event.eventType==="ASSIGNMENT_ACCEPTED"&&!storeInRiderScope(this.activation,order.storeId))
         throw new OrderHttpError("ORDER_NOT_READY",409);
@@ -145,7 +150,7 @@ export class RiderIntegrationService{
       // D-B6 (HU26): operational incident of an unsuccessful delivery, atomic with the event and deduplicated by it.
       if(event.eventType==="COMPLETED_UNSUCCESSFULLY")createDeliveryFailedIncident(tx,orderRef,order,event,at);
       // HU25: open/close the conversation of THIS assignment atomically with the order change.
-      applyDeliveryChatLifecycle(tx,this.db,this.deliveryChat,order,event.eventType,
+      applyDeliveryChatLifecycle(tx,this.db,chatOpenAllowed,order,event.eventType,
         {id:event.assignmentId,version:event.assignmentVersion},event.rider?.id??null,at,chatExists);
       tx.create(eventRef,{schemaVersion:1,...event,payloadHash:hash,receivedAt,
         ...(terminal?{collectionStatus,collectionReview:publicReview}:{})});
@@ -172,7 +177,9 @@ export class RiderIntegrationService{
       const integration=order.riderIntegration,assignment=integration?.assignment;
       if(order.status!=="IN_DELIVERY"||assignment?.id!==tracking.assignmentId||assignment.version!==tracking.assignmentVersion||
         integration.rider?.id!==tracking.riderId)throw new OrderHttpError("ASSIGNMENT_STALE",409);
-      const current=order.riderTracking;
+      // HU23: sequence/recordedAt are scoped to ONE assignment; a sample of a former assignment never blocks the current one.
+      const stored=order.riderTracking;
+      const current=stored&&stored.assignmentId===tracking.assignmentId&&stored.assignmentVersion===tracking.assignmentVersion?stored:null;
       if(tracking.recordedAt.toMillis()>receivedAt.toMillis()+60_000)throw new OrderHttpError("INVALID_REQUEST",422);
       if(current&&tracking.sequence<current.sequence)return {contractVersion:1,orderId,assignmentVersion:tracking.assignmentVersion,
         acceptedSequence:current.sequence,received:false};

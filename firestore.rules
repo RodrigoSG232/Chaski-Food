@@ -304,11 +304,30 @@ service cloud.firestore {
         && request.auth.token.get('email_verified', false) == true;
     }
 
+    // F5 (DEC-HU34-11, alternativa B): una cuenta propietaria (APPROVED/SUSPENDED) y responsable VERIFIED a la
+    // vez pierde AMBOS accesos comerciales, sin precedencia. Las compras personales no dependen de estas ramas.
+    // Rama propietario: las reglas no pueden consultar store_managers, así que leen el contador que foodApi
+    // mantiene transaccionalmente en commercial_access_index/uid_*. Sin índice no hay rama de responsable posible
+    // (verifiedManagerBinding lo exige); con índice sin contador (anterior a F5) se falla cerrado hasta PREPARE.
+    function withoutManagerRole() {
+      let path = /databases/$(database)/documents/commercial_access_index/$("uid_" + request.auth.uid);
+      return !exists(path)
+        || get(path).data.get('verifiedManagerAssignments', -1) == 0;
+    }
+
+    // Rama responsable: la fuente autoritativa de propiedad es business_requests/{uid} (id = uid del dueño).
+    function withoutOwnerRole() {
+      let path = /databases/$(database)/documents/business_requests/$(request.auth.uid);
+      return !exists(path)
+        || !(get(path).data.status in ['APPROVED', 'SUSPENDED']);
+    }
+
     function ownsBusiness(id) {
       return signedIn()
         && get(
           /databases/$(database)/documents/business_requests/$(id)
-        ).data.ownerUid == request.auth.uid;
+        ).data.ownerUid == request.auth.uid
+        && withoutManagerRole();
     }
 
     function approvedOwner(id) {
@@ -328,7 +347,8 @@ service cloud.firestore {
         && data.email == request.auth.token.get('email', '').lower()
         && identity.kind == 'UID'
         && identity.authEmail == data.email
-        && get(/databases/$(database)/documents/commercial_access_index/$(identity.emailKey)).data.boundUid == request.auth.uid;
+        && get(/databases/$(database)/documents/commercial_access_index/$(identity.emailKey)).data.boundUid == request.auth.uid
+        && withoutOwnerRole();
     }
 
     function managerOf(id, businessId) {
@@ -404,9 +424,8 @@ service cloud.firestore {
       let businessPath =
         /databases/$(database)/documents/business_requests/$(businessId);
 
+      // F5: sin exists() previos (un get de documento ausente ya deniega) para no sumar llamadas de acceso.
       return signedIn()
-        && exists(storePath)
-        && exists(businessPath)
         && get(storePath).data.businessId == businessId
         && get(storePath).data.status == 'ACTIVE'
         && get(businessPath).data.status == 'APPROVED'
@@ -501,17 +520,6 @@ service cloud.firestore {
         && audit.timestamp == request.time;
     }
 
-    function auditedStore(id) {
-      let audit = getAfter(
-        /databases/$(database)/documents/audit_logs/$(request.resource.data.lastAuditId)
-      ).data;
-
-      return audit.adminUid == request.auth.uid
-        && audit.targetStoreId == id
-        && audit.previousStatus == resource.data.status
-        && audit.newStatus == request.resource.data.status
-        && audit.timestamp == request.time;
-    }
 
     function businessDecision() {
       let oldStatus = resource.data.status;
@@ -599,12 +607,8 @@ service cloud.firestore {
     match /stores/{id} {
       allow read: if signedIn() && readsStore(id, resource.data);
 
-      allow create: if approvedOwner(
-        request.resource.data.businessId
-      )
-        && request.resource.data.status in ['ACTIVE', 'INACTIVE']
-        && request.resource.data.operationalStatus == 'OPEN'
-        && validStoredImageUrl(request.resource.data.imageUrl);
+      // F8: crear locales y cambiar su status (ACTIVE/INACTIVE/SUSPENDED) solo vía foodApi (Admin SDK, auditado).
+      allow create: if false;
 
       allow update: if (
         approvedOwner(resource.data.businessId)
@@ -619,17 +623,8 @@ service cloud.firestore {
             'address',
             'latitude',
             'longitude',
-            'phone',
-            'status'
+            'phone'
           ])
-        && (
-          request.resource.data.status == resource.data.status
-          || (
-            resource.data.status != 'SUSPENDED'
-            && request.resource.data.status
-              in ['ACTIVE', 'INACTIVE']
-          )
-        )
       ) || (
         operational(id, resource.data.businessId)
         && request.resource.data.operationalStatus
@@ -641,43 +636,12 @@ service cloud.firestore {
             'pauseReason',
             'operatingHours'
           ])
-      ) || (
-        admin()
-        && auditedStore(id)
-        && request.resource.data.updatedAt == request.time
-        && (
-          (
-            resource.data.status in ['ACTIVE', 'INACTIVE']
-            && request.resource.data.status == 'SUSPENDED'
-            && request.resource.data.suspensionReason.size() > 0
-          )
-          || (
-            resource.data.status == 'ACTIVE'
-            && request.resource.data.status == 'INACTIVE'
-            && get(
-              /databases/$(database)/documents/business_requests/$(resource.data.businessId)
-            ).data.status == 'APPROVED'
-            && getAfter(
-              /databases/$(database)/documents/business_requests/$(resource.data.businessId)
-            ).data.status == 'SUSPENDED'
-          )
-          || (
-            resource.data.status == 'SUSPENDED'
-            && request.resource.data.status == 'ACTIVE'
-            && getAfter(
-              /databases/$(database)/documents/business_requests/$(resource.data.businessId)
-            ).data.status == 'APPROVED'
-          )
-        )
-        && request.resource.data.diff(resource.data)
-          .affectedKeys()
-          .hasOnly([
-            'status',
-            'suspensionReason',
-            'lastAuditId',
-            'updatedAt'
-          ])
       );
+    }
+
+    // F8: registro de operaciones de ciclo de vida de locales (solo foodApi / Admin SDK).
+    match /store_lifecycle_operations/{id} {
+      allow read, write: if false;
     }
 
     match /store_managers/{id} {
@@ -850,15 +814,25 @@ service cloud.firestore {
       return chat.buyerUid == request.auth.uid && chat.status == 'OPEN';
     }
 
+    // F7: interruptor efectivo del chat (system_config/delivery_chat, solo Admin SDK). Ausente o enabled != true => cerrado.
+    function deliveryChatEnabled() {
+      return exists(/databases/$(database)/documents/system_config/delivery_chat)
+        && get(/databases/$(database)/documents/system_config/delivery_chat).data.get('enabled', false) == true;
+    }
+
     match /delivery_chats/{chatId} {
       allow read: if signedIn() && resource.data.buyerUid == request.auth.uid;
       allow write: if false;
       match /messages/{messageId} {
         // El comprador solo lee mensajes mientras la conversación esté OPEN; el documento del chat (estado y
         // motivo de cierre) sigue legible para que la app muestre que se cerró.
-        allow read: if signedIn() && chatOpenFor(get(/databases/$(database)/documents/delivery_chats/$(chatId)).data);
+        allow read: if signedIn() && deliveryChatEnabled() && chatOpenFor(get(/databases/$(database)/documents/delivery_chats/$(chatId)).data);
         allow write: if false;
       }
+    }
+
+    match /system_config/{configId} {
+      allow read, write: if false;
     }
 
     match /store_notices/{id} {

@@ -67,11 +67,6 @@ app/google-services.json
 !/docs/ESTADO_IMPLEMENTACION.md
 !/docs/DECISIONES.md
 !/docs/API_CHASKI_RIDER.md
-!/docs/HU23_SEGUIMIENTO.md
-!/docs/HU28_DASHBOARD.md
-!/docs/PREPARACION_E6.md
-!/docs/PRUEBAS_E6.md
-!/docs/CAMBIOS_CONTRATO_RIDER_E6.md
 /contexto/
 # Instrucciones para asistentes de IA: se comparten internamente, no se versionan.
 /AGENTS.md
@@ -86,4 +81,6 @@ app/google-services.json
 # N1: manifiestos de dry-run de la migración (configId y hashes; revisables, no versionados)
 *.migration-manifest.json
 
+# Logs de medición de latencia (no versionar)
+tools/latency/*.log
 /CONTEXTO_IA_PARA_COMPANERO.md

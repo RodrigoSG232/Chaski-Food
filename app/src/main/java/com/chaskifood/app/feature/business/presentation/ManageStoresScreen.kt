@@ -118,6 +118,7 @@ fun ManageStoresScreen(
     val uiState by viewModel.uiState.collectAsState()
     val actionMessage by viewModel.actionMessage.collectAsState()
     val saving by viewModel.saving.collectAsState()
+    val pendingStatus by viewModel.pendingStatus.collectAsState()
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var showStoreDialog by rememberSaveable { mutableStateOf(false) }
@@ -233,7 +234,17 @@ fun ManageStoresScreen(
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.weight(1f),
                                 )
-                                TextButton(onClick = { viewModel.clearActionMessage() }) {
+                                // F8: datos guardados pero estado no aplicado → reintentar solo el estado.
+                                if (pendingStatus != null) {
+                                    TextButton(
+                                        enabled = !saving,
+                                        onClick = { authorize { viewModel.retryStoreStatus() } },
+                                    ) { Text("REINTENTAR ESTADO") }
+                                }
+                                TextButton(onClick = {
+                                    viewModel.clearActionMessage()
+                                    viewModel.dismissPendingStatus()
+                                }) {
                                     Text("OK")
                                 }
                             }

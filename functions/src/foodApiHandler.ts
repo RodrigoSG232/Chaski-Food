@@ -13,6 +13,8 @@ import { CollectionReconciliationService } from "./orders/collectionReconciliati
 import { parseReconciliationCommand } from "./orders/collectionReconciliationPolicy";
 import { requireFoodAdmin } from "./orders/adminAccess";
 import { BusinessSuspensionService, parseSuspensionCommand } from "./admin/businessSuspensionService";
+import { StoreLifecycleService } from "./stores/storeLifecycleService";
+import { parseAdminStatusCommand, parseCreateStoreCommand, parseOwnerStatusCommand } from "./stores/storeLifecyclePolicy";
 import { parsePickupUnlockRequest, parsePickupVerificationRequest } from "./orders/pickupSecurityPolicy";
 import { RiderActivation } from "./integration/riderActivation";
 import { BuyerOrdersReader } from "./orders/buyerOrdersReader";
@@ -24,7 +26,7 @@ import { DeliveryChatService } from "./orders/deliveryChatService";
 import { deliveryChatEnabled, parseChatMessage } from "./orders/deliveryChatPolicy";
 import { parseAdminIncidentCommand, parseIncidentRequest } from "./orders/orderIncidentPolicy";
 import { readEvidence, StorageEvidenceVerifier } from "./orders/storageEvidenceVerifier";
-import { parsePermitRequest } from "./orders/incidentUploadPolicy";
+import { EVIDENCE_DISABLED_CONFIG, IncidentEvidenceConfig, parsePermitRequest } from "./orders/incidentUploadPolicy";
 import { OrderService } from "./orders/orderService";
 import { OrderHttpError, parseOrderSubmission } from "./orders/orderRequest";
 import { intentId as validateIntentId } from "./orders/orderModels";
@@ -53,8 +55,11 @@ export interface FoodApiDependencies {
   riderActivation?: () => RiderActivation;
   /** HU25: explicit activation of the delivery chat (DISABLED by default). */
   deliveryChat?: () => boolean;
-  /** HU26: incident photos (CHASKI_INCIDENT_EVIDENCE). DISABLED by default; reports without photos always work. */
-  incidentEvidence?: () => boolean;
+  /**
+   * HU26/F3: incident photos (CHASKI_INCIDENT_EVIDENCE + CHASKI_INCIDENT_EVIDENCE_ALLOWLIST). DISABLED by default;
+   * reports without photos always work. ALLOWLIST/ENABLED are enforced per uid and order inside OrderIncidentService.
+   */
+  incidentEvidence?: () => IncidentEvidenceConfig;
   routeReader(runtime: RuntimeEnvironment): { reader: RouteReader };
 }
 /** Same authoritative services in LOCAL and CLOUD; tests inject only platform boundaries. */
@@ -138,6 +143,32 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
         }
         return;
       }
+      // F8: store creation and status changes, serialized with the business suspension (see StoreLifecycleService).
+      const createStorePath = /^\/api\/v1\/stores\/?$/.test(request.path);
+      const ownerStatusPath = /^\/api\/v1\/stores\/([^/]+)\/status\/?$/.exec(request.path);
+      const adminStatusPath = /^\/api\/v1\/admin\/stores\/([^/]+)\/status\/?$/.exec(request.path);
+      if (createStorePath || ownerStatusPath || adminStatusPath) {
+        if (request.method !== "POST") { response.status(405).set("Allow", "POST").json({ error: "METHOD_NOT_ALLOWED" }); return; }
+        try {
+          if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
+          const app = dependencies.app(runtime), auth = getAuth(app);
+          const actor = await verifyCommercialIdentity(auth, request.get("authorization"));
+          const service = new StoreLifecycleService(getFirestore(app), auth);
+          if (adminStatusPath) {
+            requireFoodAdmin(actor); // authorization before parsing
+            response.status(200).json(await service.setAdminStatus(actor, parseAdminStatusCommand(decodeURIComponent(adminStatusPath[1]), request.body)));
+          } else if (ownerStatusPath) {
+            response.status(200).json(await service.setOwnerStatus(actor, parseOwnerStatusCommand(decodeURIComponent(ownerStatusPath[1]), request.body)));
+          } else response.status(200).json(await service.create(actor, parseCreateStoreCommand(request.body)));
+        } catch (error) {
+          if (error instanceof AuthenticationRequired) response.status(401).json({ error: "AUTHENTICATION_REQUIRED" });
+          else if (error instanceof OrderHttpError) response.status(error.status).json({ error: error.code });
+          else if (error instanceof CommercialAccessError) response.status(error.status).json({ error: error.code });
+          else if (error instanceof URIError) response.status(404).json({ error: "STORE_NOT_FOUND" });
+          else response.status(503).json({ error: "STORE_LIFECYCLE_UNAVAILABLE" });
+        }
+        return;
+      }
       // D-C9 (HU07): administrative suspension with store cascade, atomic and idempotent (operationId).
       if (/^\/api\/v1\/admin\/business-suspensions\/?$/.test(request.path)) {
         if (request.method !== "POST") { response.status(405).set("Allow", "POST").json({ error: "METHOD_NOT_ALLOWED" }); return; }
@@ -194,10 +225,12 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
         try {
           if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
           // Effective switch: permits and uploads are refused while photos are disabled (admin viewing stays available).
-          if (!adminEvidencePath && !(dependencies.incidentEvidence?.() ?? false)) throw new OrderHttpError("EVIDENCE_DISABLED", 403);
+          // Fully DISABLED answers before any token or Firestore work; ALLOWLIST is checked per uid/order in the service.
+          const evidenceConfig = dependencies.incidentEvidence?.() ?? EVIDENCE_DISABLED_CONFIG;
+          if (!adminEvidencePath && evidenceConfig.mode === "DISABLED") throw new OrderHttpError("EVIDENCE_DISABLED", 403);
           const app = dependencies.app(runtime), auth = getAuth(app);
           const storage = new StorageEvidenceVerifier(app);
-          const service = new OrderIncidentService(getFirestore(app), auth, storage, Date.now, storage);
+          const service = new OrderIncidentService(getFirestore(app), auth, storage, Date.now, storage, evidenceConfig);
           // Functions keeps the exact received bytes in rawBody; express.raw also leaves a Buffer in body for image/jpeg.
           const rawBody = () => (request as { rawBody?: unknown }).rawBody ?? request.body;
           if (buyerUploadPath) {
@@ -247,20 +280,21 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
         if (!allowed.includes(request.method)) { response.status(405).set("Allow", allowed.join(", ")).json({ error: "METHOD_NOT_ALLOWED" }); return; }
         try {
           const app = dependencies.app(runtime), auth = getAuth(app);
-          const service = new OrderIncidentService(getFirestore(app), auth, new StorageEvidenceVerifier(app));
-          // HU26: the client learns whether photos are enabled from the list; a report WITH photos is refused while disabled.
-          const evidenceEnabled = dependencies.incidentEvidence?.() ?? false;
-          const listed = async (result: Promise<Record<string, unknown>>) => ({ ...(await result), evidenceEnabled });
+          const evidenceConfig = dependencies.incidentEvidence?.() ?? EVIDENCE_DISABLED_CONFIG;
+          const service = new OrderIncidentService(getFirestore(app), auth, new StorageEvidenceVerifier(app), Date.now, null, evidenceConfig);
+          // HU26/F3: the list carries the EFFECTIVE evidenceEnabled for this uid and order (computed by the service); a
+          // report WITH photos is refused here when fully disabled and per uid/order in the service otherwise.
           const incidentRequest = (body: unknown) => {
             const parsed = parseIncidentRequest(body);
-            if (!evidenceEnabled && parsed.evidenceSlots.length) throw new OrderHttpError("EVIDENCE_DISABLED", 403);
+            if (evidenceConfig.mode === "DISABLED" && (parsed.evidenceSlots.length || parsed.evidencePermitId))
+              throw new OrderHttpError("EVIDENCE_DISABLED", 403);
             return parsed;
           };
           if (buyerIncidentsPath) {
             if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
             const uid = await verifyBuyerToken(auth, request.get("authorization"));
             const reporter = { role: "BUYER" as const, uid }, orderId = decodeURIComponent(buyerIncidentsPath[1]);
-            response.status(200).json(request.method === "GET" ? await listed(service.list(reporter, null, orderId))
+            response.status(200).json(request.method === "GET" ? await service.list(reporter, null, orderId)
               : await service.report(reporter, null, orderId, incidentRequest(request.body)));
           } else {
             const actor = await verifyCommercialIdentity(auth, request.get("authorization"));
@@ -268,7 +302,7 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
               if (Object.keys(request.query).length) throw new OrderHttpError("INVALID_REQUEST", 400);
               const reporter = { role: "STORE" as const, uid: actor.uid, storeId: decodeURIComponent(storeIncidentsPath[1]) };
               const orderId = decodeURIComponent(storeIncidentsPath[2]);
-              response.status(200).json(request.method === "GET" ? await listed(service.list(reporter, actor, orderId))
+              response.status(200).json(request.method === "GET" ? await service.list(reporter, actor, orderId)
                 : await service.report(reporter, actor, orderId, incidentRequest(request.body)));
             } else if (adminIncidentsPath) {
               const keys = Object.keys(request.query);
@@ -479,6 +513,19 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
         }
         return;
       }
+      // F6 (DEC-HU34-11): verified-admin queue and detail of owner+manager conflicts (resolution: access/operations).
+      const accessConflictsPath = /^\/api\/v1\/admin\/access\/conflicts\/?$/.test(request.path);
+      const accessConflictPath = /^\/api\/v1\/admin\/access\/conflicts\/([^/]+)\/?$/.exec(request.path);
+      if (accessConflictsPath || accessConflictPath) {
+        if (request.method !== "GET") { response.status(405).set("Allow", "GET").json({ error: "METHOD_NOT_ALLOWED" }); return; }
+        const app = dependencies.app(runtime);
+        const actor = await verifyCommercialIdentity(getAuth(app), request.get("authorization"));
+        const service = new CommercialAccessService(getFirestore(app), getAuth(app));
+        response.status(200).json(accessConflictPath
+          ? await service.conflictDetail(actor, decodeURIComponent(accessConflictPath[1]))
+          : await service.listConflicts(actor, request.query?.cursor, request.query?.limit));
+        return;
+      }
       if (request.path.startsWith("/api/v1/access/")) {
         const app = dependencies.app(runtime);
         const actor = await verifyCommercialIdentity(getAuth(app), request.get("authorization"));
@@ -535,7 +582,7 @@ export function createFoodApiHandler(dependencies: FoodApiDependencies): FoodHtt
       response.status(200).json({ ...result, checkedAt: new Date().toISOString() });
     } catch (error) {
       if (error instanceof AuthenticationRequired) response.status(401).json({ error: "AUTHENTICATION_REQUIRED" });
-      else if (error instanceof CommercialAccessError) response.status(error.status).json({ error: error.code });
+      else if (error instanceof CommercialAccessError) response.status(error.status).json({ error: error.code, ...(error.details ?? {}) });
       else if (error instanceof QuoteError) response.status(error.status).json({ error: error.code });
       else if (error instanceof InconsistentData) response.status(503).json({ error: "DATA_INCONSISTENT" });
       else if (error instanceof URIError) response.status(400).json({ error: "INVALID_STORE_ID" });

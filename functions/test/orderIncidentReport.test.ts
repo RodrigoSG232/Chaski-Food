@@ -6,7 +6,7 @@ import type { Firestore } from "firebase-admin/firestore";
 import { EvidenceVerifier, OrderIncidentService, VerifiedEvidence } from "../src/orders/orderIncidentService";
 import { IncidentRequest } from "../src/orders/orderIncidentPolicy";
 import { OrderHttpError } from "../src/orders/orderRequest";
-import { incidentEvidenceEnabled, inspectJpeg, MAX_EVIDENCE_BYTES, MAX_EVIDENCE_DIMENSION, projectPermit }
+import { EVIDENCE_ENABLED_CONFIG, IncidentEvidenceConfig, parseIncidentEvidenceConfig, inspectJpeg, MAX_EVIDENCE_BYTES, MAX_EVIDENCE_DIMENSION, projectPermit }
   from "../src/orders/incidentUploadPolicy";
 import { EvidenceObjectStore, sha256Hex, verifyEvidenceObject } from "../src/orders/storageEvidenceVerifier";
 import { EvidenceWriter, StoredEvidence } from "../src/orders/orderIncidentService";
@@ -57,7 +57,7 @@ const ORDER = "a".repeat(64), BUYER = "buyer-1", PERMIT = "11111111-2222-4333-84
 const OP = "3f1c2b9a-4d5e-4f60-8a7b-0c1d2e3f4a5b";
 const PERMIT_PATH = `incident_upload_permits/${PERMIT}`;
 
-function setup(onVerify?: (db: FakeDb) => void) {
+function setup(onVerify?: (db: FakeDb) => void, config: IncidentEvidenceConfig = EVIDENCE_ENABLED_CONFIG) {
   const db = new FakeDb();
   db.data.set(`food_orders/${ORDER}`, { orderId: ORDER, schemaVersion: 1, buyerUid: BUYER, status: "IN_DELIVERY", storeId: "s1", businessId: "b1" });
   db.data.set(PERMIT_PATH, { uid: BUYER, orderId: ORDER, role: "BUYER", storeId: null, status: "ACTIVE",
@@ -67,7 +67,7 @@ function setup(onVerify?: (db: FakeDb) => void) {
     calls.push(slot); onVerify?.(db);
     return { slot, path: `incident_evidence/${uid}/${orderId}/${permitId}/${slot}`, generation: "7", size: 100 };
   } };
-  const service = new OrderIncidentService(db as unknown as Firestore, {} as Auth, verifier, () => NOW);
+  const service = new OrderIncidentService(db as unknown as Firestore, {} as Auth, verifier, () => NOW, null, config);
   return { db, calls, service };
 }
 const request = (over: Partial<IncidentRequest> = {}): IncidentRequest => ({ operationId: OP, type: "DELIVERY_PROBLEM",
@@ -209,14 +209,14 @@ class FakeWriter implements EvidenceWriter {
     return stored;
   }
 }
-function uploadSetup(onWrite?: (db: FakeDb) => void, raceWith?: StoredEvidence) {
+function uploadSetup(onWrite?: (db: FakeDb) => void, raceWith?: StoredEvidence, config: IncidentEvidenceConfig = EVIDENCE_ENABLED_CONFIG) {
   const { db } = setup();
   const writer = new FakeWriter(() => onWrite?.(db), raceWith);
   const verifier: EvidenceVerifier = { async verify() { return null; } };
-  const service = new OrderIncidentService(db as unknown as Firestore, {} as Auth, verifier, () => NOW, writer);
+  const service = new OrderIncidentService(db as unknown as Firestore, {} as Auth, verifier, () => NOW, writer, config);
   const put = (body: unknown = okJpeg, over: { uid?: string; permit?: string; slot?: string; type?: string } = {}) =>
     service.uploadEvidence(buyer(over.uid), null, ORDER, over.permit ?? PERMIT, over.slot ?? "1", over.type ?? "image/jpeg", body);
-  return { db, writer, put };
+  return { db, writer, put, service };
 }
 const evidencePath = (slot = "1") => `incident_evidence/${BUYER}/${ORDER}/${PERMIT}/${slot}`;
 
@@ -274,13 +274,99 @@ test("upload: access lost DURING the write answers an error; the object stays pr
   assert.equal(await code(revoked.put()), "ORDER_NOT_FOUND");
 });
 
-test("upload: no writer configured means disabled; the switch only accepts ENABLED", async () => {
+test("upload: no writer configured means disabled", async () => {
   const { db } = setup();
-  const service = new OrderIncidentService(db as unknown as Firestore, {} as Auth, { async verify() { return null; } }, () => NOW);
+  const service = new OrderIncidentService(db as unknown as Firestore, {} as Auth, { async verify() { return null; } }, () => NOW,
+    null, EVIDENCE_ENABLED_CONFIG);
   assert.equal(await code(service.uploadEvidence(buyer(), null, ORDER, PERMIT, "1", "image/jpeg", okJpeg)), "EVIDENCE_DISABLED");
-  assert.equal(incidentEvidenceEnabled(undefined), false);
-  assert.equal(incidentEvidenceEnabled("enabled"), false);
-  assert.equal(incidentEvidenceEnabled("ENABLED"), true);
+});
+
+// ---- F3: DISABLED (default) | ALLOWLIST | ENABLED ----
+test("F3 config parsing is fail-closed", () => {
+  for (const mode of [undefined, "", "enabled", "allowlist", "ON", "TRUE", " ENABLED"])
+    assert.equal(parseIncidentEvidenceConfig(mode, "lab-buyer").mode, "DISABLED", String(mode));
+  assert.equal(parseIncidentEvidenceConfig("ENABLED", undefined).mode, "ENABLED");
+  assert.equal(parseIncidentEvidenceConfig("ALLOWLIST", undefined).mode, "DISABLED", "empty list");
+  assert.equal(parseIncidentEvidenceConfig("ALLOWLIST", " , ").mode, "DISABLED");
+  assert.equal(parseIncidentEvidenceConfig("ALLOWLIST", "ok-uid,bad/uid").mode, "DISABLED", "one invalid uid disables all");
+  assert.equal(parseIncidentEvidenceConfig("ALLOWLIST", Array.from({ length: 21 }, (_, i) => `u${i}`).join(",")).mode, "DISABLED");
+  const parsed = parseIncidentEvidenceConfig("ALLOWLIST", " lab-buyer , lab-store ");
+  assert.equal(parsed.mode, "ALLOWLIST"); assert.deepEqual([...parsed.allowlist], ["lab-buyer", "lab-store"]);
+});
+
+const ALLOW_BUYER = parseIncidentEvidenceConfig("ALLOWLIST", BUYER);
+const ALLOW_OTHER = parseIncidentEvidenceConfig("ALLOWLIST", "someone-else");
+const markSynthetic = (db: FakeDb, value: Record<string, unknown> = { labScenario: true }) =>
+  db.data.set("business_requests/b1", { status: "APPROVED", ...value });
+const NEW_PERMIT = "33333333-2222-4333-8444-555555555555";
+
+test("F3 DISABLED (default config): permit, upload and report WITH photos refused; report without photos works", async () => {
+  const { db, calls, service } = setup(undefined, parseIncidentEvidenceConfig(undefined, undefined));
+  markSynthetic(db);
+  assert.equal(await code(service.createPermit(buyer(), null, ORDER, NEW_PERMIT)), "EVIDENCE_DISABLED");
+  assert.equal(await code(service.report(buyer(), null, ORDER, request())), "EVIDENCE_DISABLED");
+  assert.equal((await service.list(buyer(), null, ORDER)).evidenceEnabled, false);
+  const up = uploadSetup(undefined, undefined, parseIncidentEvidenceConfig(undefined, undefined));
+  assert.equal(await code(up.put()), "EVIDENCE_DISABLED"); assert.equal(up.writer.writes, 0);
+  assert.equal((await service.report(buyer(), null, ORDER, request({ evidencePermitId: null, evidenceSlots: [] }))).replayed, false);
+  assert.deepEqual(calls, []);
+});
+
+test("F3 ALLOWLIST: a uid NOT listed is refused at every endpoint, even on a synthetic business", async () => {
+  const { db, calls, service } = setup(undefined, ALLOW_OTHER);
+  markSynthetic(db);
+  assert.equal(await code(service.createPermit(buyer(), null, ORDER, NEW_PERMIT)), "EVIDENCE_DISABLED");
+  assert.equal(db.data.has(`incident_upload_permits/${NEW_PERMIT}`), false);
+  assert.equal(await code(service.createPermit(buyer(), null, ORDER, PERMIT)), "EVIDENCE_DISABLED", "nor a retry of an existing permit");
+  assert.equal(await code(service.report(buyer(), null, ORDER, request())), "EVIDENCE_DISABLED");
+  assert.equal(await code(service.report(buyer(), null, ORDER, request({ evidenceSlots: [] }))), "EVIDENCE_DISABLED", "permit alone");
+  assert.equal((await service.list(buyer(), null, ORDER)).evidenceEnabled, false);
+  const up = uploadSetup(d => markSynthetic(d), undefined, ALLOW_OTHER);
+  markSynthetic(up.db);
+  assert.equal(await code(up.put()), "EVIDENCE_DISABLED"); assert.equal(up.writer.writes, 0);
+  assert.deepEqual(calls, [], "Storage never touched");
+  assert.equal((await service.report(buyer(), null, ORDER, request({ evidencePermitId: null, evidenceSlots: [] }))).replayed, false,
+    "a report without photos keeps working");
+});
+
+test("F3 ALLOWLIST: a listed uid works only on a synthetic business (existing Admin-only markers)", async () => {
+  const { db, service } = setup(undefined, ALLOW_BUYER);
+  assert.equal(await code(service.createPermit(buyer(), null, ORDER, NEW_PERMIT)), "EVIDENCE_DISABLED", "no marker = real business");
+  assert.equal((await service.list(buyer(), null, ORDER)).evidenceEnabled, false);
+  markSynthetic(db, { labScenario: "true" });
+  assert.equal(await code(service.createPermit(buyer(), null, ORDER, NEW_PERMIT)), "EVIDENCE_DISABLED", "exact boolean only");
+  markSynthetic(db, { seedNamespace: "other" });
+  assert.equal(await code(service.createPermit(buyer(), null, ORDER, NEW_PERMIT)), "EVIDENCE_DISABLED");
+  markSynthetic(db, { seedNamespace: "marketplace-demo" });
+  assert.equal((await service.list(buyer(), null, ORDER)).evidenceEnabled, true);
+  markSynthetic(db);
+  assert.equal((await service.createPermit(buyer(), null, ORDER, NEW_PERMIT)).status, "ACTIVE");
+  assert.equal((await service.report(buyer(), null, ORDER, request())).replayed, false);
+  const up = uploadSetup(undefined, undefined, ALLOW_BUYER);
+  markSynthetic(up.db);
+  assert.equal((await up.put()).replayed, false);
+});
+
+test("F3 ALLOWLIST keeps every other authorization: a listed uid on someone else's order is still ORDER_NOT_FOUND", async () => {
+  const { db, service } = setup(undefined, parseIncidentEvidenceConfig("ALLOWLIST", `${BUYER},intruder`));
+  markSynthetic(db);
+  assert.equal(await code(service.createPermit(buyer("intruder"), null, ORDER, NEW_PERMIT)), "ORDER_NOT_FOUND");
+  assert.equal(await code(service.report(buyer("intruder"), null, ORDER, request())), "ORDER_NOT_FOUND");
+  db.data.set(PERMIT_PATH, { ...db.data.get(PERMIT_PATH), expiresAt: Timestamp.fromMillis(NOW - 1) });
+  assert.equal(await code(service.report(buyer(), null, ORDER, request())), "UPLOAD_PERMIT_EXPIRED");
+});
+
+test("F3 disabling DURING an upload (marker removed) is honored by the post-write revalidation", async () => {
+  const up = uploadSetup(d => d.data.delete("business_requests/b1"), undefined, ALLOW_BUYER);
+  markSynthetic(up.db);
+  assert.equal(await code(up.put()), "EVIDENCE_DISABLED");
+  assert.equal(up.writer.objects.size, 1, "private orphan left for the dry-run script");
+});
+
+test("F3 ENABLED: any authorized actor, no synthetic marker required", async () => {
+  const { service } = setup(undefined, parseIncidentEvidenceConfig("ENABLED", undefined));
+  assert.equal((await service.list(buyer(), null, ORDER)).evidenceEnabled, true);
+  assert.equal((await service.createPermit(buyer(), null, ORDER, NEW_PERMIT)).status, "ACTIVE");
 });
 
 test("permit projection exposes no Storage path or uid", () => {

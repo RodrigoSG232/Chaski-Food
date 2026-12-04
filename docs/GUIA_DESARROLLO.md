@@ -91,6 +91,16 @@ El proyecto real `chaski-food-9adba` contiene también el mismo marketplace como
 
 La carga administrativa es idempotente, exige credenciales fuera del repositorio, una contraseña fuerte por variable de entorno y la confirmación literal `CHASKI_PERMANENT_SEED_CONFIRM=chaski-food-9adba`. Antes de escribir aborta ante colisiones de UID, correo, documento u objeto. `marketplace:verify:permanent` permite auditar cantidades y vínculos sin mostrar secretos. No se ejecuta como parte de compilaciones, pruebas ni despliegues.
 
+### 2.1.1 Simulación LOCAL del seguimiento (HU23)
+Solo con los emuladores y el APK LOCAL; el script rechaza cualquier proyecto distinto de `demo-chaski-hu15`. Desde `functions/`, con Auth, Firestore y Functions encendidos:
+```powershell
+node scripts/build.cjs
+$env:GCLOUD_PROJECT = 'demo-chaski-hu15'; $env:FIRESTORE_EMULATOR_HOST = '127.0.0.1:8089'; $env:FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099'
+node lib/test/lab/seed.js base          # solo si faltan las identidades del laboratorio (restablece sus datos)
+node lib/test/lab/hu23Simulation.js prepare
+```
+Con el comprador ficticio del laboratorio abierto en el APK LOCAL, ejecutar por separado `assign`, `merchant`, `verify`, `pickup`, `move`, `arrive` y `finish`. Variantes: `no-eta` (muestra sin ETA), `stale` (muestra de hace 3 min, como primera tras `pickup`), `release` (libera antes del recojo; luego `assign` con versión nueva) y `fail` (entrega no exitosa). Para perder la ubicación, dejar de enviar muestras (a los 120 s se advierte antigüedad); para perder la red, detener Functions, sin borrar Firestore. Todas las acciones tras `prepare` pasan por la API real del emulador.
+
 ### 2.2 Pruebas
 | Qué | Comando |
 |---|---|
@@ -102,6 +112,13 @@ La carga administrativa es idempotente, exige credenciales fuera del repositorio
 | Instrumentadas | `.\gradlew.bat :app:connectedDebugAndroidTest` con AVD/teléfono y, si usan Firebase, los emuladores levantados |
 
 Compilar androidTest **no** equivale a ejecutarlas. Ejecuta las pruebas proporcionales al cambio; no toda la batería por rutina.
+
+### 2.2.0 Instrumentadas en AVD (LOCAL)
+- AVD de QA: `ChaskiFood_QA` (API 35, `google_apis` x86_64). El AVD `Pixel_7` (android-37.1 ps16k) no arranca: zygote aborta.
+- Fija siempre el dispositivo: `$env:ANDROID_SERIAL='emulator-5580'` (arrancar con `-port 5580`), porque el teléfono físico puede aparecer en adb y se reserva para CONECTADO.
+- Compila en LOCAL con `-PchaskiFirebaseMode=LOCAL` y `app/src/debug/google-services.json` copiado de la plantilla demo (mejor en un worktree, para no tocar tu configuración personal).
+- Una clase por ejecución: `-Pandroid.testInstrumentationRunnerArguments.class=<clase>`. En PowerShell una lista separada por comas se parte y solo corre la primera.
+- Las pruebas `*EmulatorTest` requieren los emuladores Firebase (Auth, Firestore, Storage y Functions) en `10.0.2.2`: ejecútalas dentro de `firebase emulators:exec --project demo-chaski-hu15`.
 
 ### 2.2.1 Suite completa del emulador (procedimiento reproducible, 29-11)
 Valores LOCAL documentados (sin secretos): `CHASKI_RIDER_ACTIVATION=general`, `CHASKI_ROUTE_FIXTURE=enabled`, `CHASKI_NOTIFICATIONS_FIXTURE=enabled` en el **proceso del emulador**; `GCLOUD_PROJECT=demo-chaski-hu15`, `FIRESTORE_EMULATOR_HOST=127.0.0.1:8089`, `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099`, `STORAGE_EMULATOR_HOST=http://127.0.0.1:9199` en el **proceso de las pruebas**.
@@ -125,6 +142,8 @@ Resultado de referencia (29-11, obtenido antes de los commits finales, con el pr
 
 **Medición de latencias `ChaskiAccess` (solo debug).** 1) Instalar el build debug (LOCAL o CONECTADO, indicándolo). 2) `adb logcat -c` y luego `adb logcat -s ChaskiAccess:D` (PowerShell: `adb logcat -s ChaskiAccess:D | Tee-Object accesos.txt`). 3) Ejercitar: arranque en frío, espera de renovación (≥ 50 s), segundo plano > 60 s y regreso, modo avión y regreso. 4) Extraer los valores `access facts ms=…` y `access facts cancelled ms=…` y contar `access renewal retry`. 5) Registrar mínimo, mediana y máximo por red (Wi-Fi, 4G, 3G simulada) y compararlos con el timeout efectivo de 10 s de la renovación y el presupuesto de 25 s. Las trazas no contienen tokens, UID ni correos; aun así, no publicar los logs completos.
 
+**Pruebas del chat del repartidor (E1):** `deliveryChatRider` está registrada en la suite `local` solo en la copia de trabajo, junto a sus archivos sin commit; la versión guardada en Git no la incluye hasta acordar el contrato con Rider. Si el `google-services.json` activo es el de CONECTADO, compila y prueba con las tres propiedades de §2.3; en LOCAL, usa la plantilla demo (`validateDebugFirebaseConfiguration` detiene la mezcla).
+
 ### 2.3 CONECTADO (Firebase real)
 1. Coloca el JSON **legítimo** de `chaski-food-9adba` en `app/src/debug/google-services.json` (pídelo por el canal interno; nunca a Git).
 2. Compila e instala:
@@ -146,7 +165,7 @@ Resultado de referencia (29-11, obtenido antes de los commits finales, con el pr
 Nada en Cloud se modifica automáticamente: ni Functions, ni reglas, ni índices, ni datos, ni IAM, ni secretos. Procedimiento usado en HU16/HU34 (desde la raíz, con `node functions/node_modules/firebase-tools/lib/bin/firebase.js` o `npm --prefix functions exec -- firebase`):
 1. Comparar lo publicado con lo local (reglas, índices, funciones) y guardar respaldo de lo publicado.
 2. Ensayo: `deploy --only "functions:food-local:foodApi,functions:food-local:newOrderNotifier" --dry-run --project chaski-food-9adba --non-interactive`.
-3. Despliegue acotado a las funciones exactas. `--force` solo si el CLI lo exige por el aviso de reintentos de `newOrderNotifier`, nunca para aceptar eliminaciones.
+3. Despliegue acotado a las funciones exactas, siempre con `--only functions:food-local:<nombre>[,…]` (foodApi, riderApi, newOrderNotifier). **Nunca** `--only functions` a secas: `foodAssistant` (Rodrigo) comparte el codebase `food-local` y el CLI propondría borrarla. `--force` solo si el CLI lo exige por el aviso de reintentos de `newOrderNotifier`, nunca para aceptar eliminaciones.
 4. Reglas: `deploy --only firestore:rules`; índices: `deploy --only firestore:indexes`. Por separado y verificados.
 5. Verificar después (funciones ACTIVE, `FUNCTION_TARGET`, trigger, llamada sin token → 401, reglas publicadas = archivo local) y probar desde Android.
 
@@ -236,7 +255,7 @@ Buenas prácticas:
 - No se genera un APK por historia ni se cambian `versionName`/`versionCode` al cerrar una historia.
 - Durante el desarrollo: compilar con tareas específicas (`:app:compileDebugKotlin`, `:app:testDebugUnitTest`, `:app:compileDebugAndroidTestKotlin`), probar Functions y el emulador, y corregir.
 - El APK CONECTADO se genera **solo cuando el responsable lo pide** para validar en su dispositivo, y puede incluir varias historias ya probadas.
-- Procedimiento de la ventana de despliegue acumulado (orden, recuperación, APK, humo): [DESPLIEGUE_ACUMULADO.md](DESPLIEGUE_ACUMULADO.md).
+- Procedimiento de la ventana de despliegue acumulado (orden, recuperación, APK, humo): `docs/DESPLIEGUE_ACUMULADO.md` (documento local, fuera de Git).
 
 ## 6. Herramientas y matriz de verificación
 
@@ -281,5 +300,15 @@ Informa siempre qué se ejecutó realmente, con su resultado, y también los fal
 Nunca copies el secreto real para que pase una prueba LOCAL.
 
 **Estado (15-11-2026, D1):** con el fixture de rutas, el secreto ficticio y las pruebas actualizadas a la tarifa v2, la batería completa da 197/197. En Windows con Node 24 se observaron caídas intermitentes de `node.exe` (`0xC0000409`) al lanzar procesos hijos. Si un archivo falla sin aserción, repítelo aislado antes de diagnosticar un defecto. La guía recomienda Node 22.
+
+### 6.4 Medición de latencia del acceso compartido (HU34, 03-12-2026)
+`SharedAccessContext` registra en el tag `ChaskiAccess` (solo `BuildConfig.DEBUG`) las líneas `access facts ms=<n> result=… problem=…`, `access renewal retry left=<n>` y `access facts cancelled ms=<n>`. El APK 1.2.0-e6 instalado es *debug*, así que las trazas existen; en un release no aparecen.
+1. Conectar el celular y comprobar `adb devices` (un único dispositivo, o usar `-s <serie>`).
+2. Vaciar el buffer: `adb logcat -c`.
+3. Capturar solo el tag: `adb logcat -s ChaskiAccess:D > tools/latency/chaski-access.log` (dejarlo corriendo).
+4. Usar la app de forma normal (abrir, pasar a segundo plano, volver, cambiar de pestaña, esperar renovaciones de 50 s; opcionalmente un corte de red breve para observar reintentos). Apuntar el escenario y la red (wifi/datos).
+5. Detener con Ctrl+C y calcular: `powershell -ExecutionPolicy Bypass -File tools/latency/chaski-access-latency.ps1 -Path tools/latency/chaski-access.log` → P50/P95/P99 (rango más cercano) de `access facts ms=`, reintentos, cancelaciones y respuestas con `problem` distinto de `null`.
+- El log solo contiene tiempos y tipos de resultado; aun así no se versiona ni se publica sin revisarlo (no debe contener UID ni correos). Con menos de ~100 muestras el P99 no es representativo.
+- El script está en `tools/latency/chaski-access-latency.ps1` y solo imprime agregados (nunca líneas crudas). `tools/latency/*.log` está en `.gitignore`.
 
 **Gestor de paquetes:** `functions/package.json` declara `packageManager: npm@11.12.1` y existe solo `package-lock.json`. Las menciones a pnpm en auditorías antiguas son históricas.
