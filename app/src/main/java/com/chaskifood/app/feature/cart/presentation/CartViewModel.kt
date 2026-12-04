@@ -248,7 +248,8 @@ class CartViewModel @Inject constructor(
                         ?.let { CartRemovalUndo(++nextMessageId, it, result.cart) },
                     message = when {
                         restored -> message("Producto recuperado en el carrito.", CartUiMessageKind.Success, feedbackKey = feedbackKey)
-                        added -> message("Producto agregado al carrito.", CartUiMessageKind.Success, feedbackKey = feedbackKey)
+                        added -> message("Producto agregado al carrito.", CartUiMessageKind.Success,
+                            feedbackKey = feedbackKey, showFeedback = false)
                         else -> null
                     },
                 )
@@ -286,7 +287,8 @@ class CartViewModel @Inject constructor(
         kind: CartUiMessageKind = CartUiMessageKind.Error,
         action: CartUiMessageAction? = null,
         feedbackKey: String? = null,
-    ) = CartUiMessage(++nextMessageId, text, kind, action, feedbackKey)
+        showFeedback: Boolean = true,
+    ) = CartUiMessage(++nextMessageId, text, kind, action, feedbackKey, showFeedback)
 }
 
 private fun CartOperationResult.message(): String = when (this) {

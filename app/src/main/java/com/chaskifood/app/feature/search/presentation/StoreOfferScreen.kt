@@ -66,9 +66,9 @@ fun StoreOfferScreen(
 ) {
     val state by collectChaskiState(viewModel.uiState)
     val snackbar = remember { SnackbarHostState() }
-    // Tras «Agregar al carrito» se vuelve aquí para seguir eligiendo; el aviso ofrece ir al carrito.
+    // El resultado de agregar solo devuelve al catálogo; no muestra un aviso.
     LaunchedEffect(addedMessage?.id) {
-        val message = addedMessage?.takeIf { it.kind == CartUiMessageKind.Success } ?: return@LaunchedEffect
+        val message = addedMessage?.takeIf { it.showFeedback && it.kind == CartUiMessageKind.Success } ?: return@LaunchedEffect
         val result = snackbar.showSnackbar(message.text, actionLabel = "Ver carrito", withDismissAction = true,
             duration = SnackbarDuration.Long)
         onDismissAdded(message.id)

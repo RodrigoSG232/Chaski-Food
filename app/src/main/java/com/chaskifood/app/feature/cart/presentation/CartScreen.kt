@@ -260,7 +260,7 @@ private fun CartReadyContent(
                     )
                 }
             }
-            state.message?.takeIf { state.confirmation == null }?.let { message ->
+            state.message?.takeIf { it.showFeedback && state.confirmation == null }?.let { message ->
                 item(key = "message-${message.id}") {
                     CartFeedbackBanner(message, onDismiss = { onDismissMessage(message.id) },
                         onSelectAddress = onSelectAddress)

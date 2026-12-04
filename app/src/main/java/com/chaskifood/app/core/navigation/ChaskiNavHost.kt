@@ -569,7 +569,7 @@ fun ChaskiNavHost(
                         authorize { cartViewModel.addProduct(storeId, productId, quantity, feedbackKey) }
                     },
                     onDismissCartMessage = cartViewModel::dismissMessage,
-                    // Tras agregar, se vuelve al catálogo del mismo local para seguir eligiendo (aviso «Ver carrito»).
+                    // Tras agregar, se vuelve al catálogo del mismo local para seguir eligiendo.
                     onAdded = { storeId ->
                         val storeRoute = ChaskiDestinations.RESTAURANT_DETAIL.replace("{storeId}", Uri.encode(storeId))
                         val previous = navController.previousBackStackEntry
