@@ -118,6 +118,17 @@ class StoreContinuityRequired(message: String) : Exception(message)
 class RevocationResultUncertain(message: String) : Exception(message)
 
 /**
+ * F8: los datos descriptivos del local SÍ se guardaron, pero el cambio ACTIVE/INACTIVE (foodApi) no se aplicó.
+ * [uncertain] = el servidor pudo haberlo aplicado; reintentar el mismo estado reutiliza la operación (mismo operationId).
+ */
+class StoreStatusNotApplied(
+    val storeId: String,
+    val requested: StoreStatus,
+    val reason: String,
+    val uncertain: Boolean,
+) : Exception(reason)
+
+/**
  * HU34 (D-C10), advisory only: stores of [manager] that no OTHER verified manager covers among [removed]. The backend
  * decides authoritatively (409 STORE_ORDERS_NEED_MANAGER) because only it can see the orders that need the store.
  */
