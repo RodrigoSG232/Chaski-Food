@@ -54,3 +54,4 @@ function routeReader(runtime: ReturnType<typeof resolveRuntimeEnvironment>): { r
 }
 
 export { newOrderNotifier } from "./notifications/newOrderNotifier";
+export { foodAssistant } from "./assistant/foodAssistant";

@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.chaskifood.app.core.access.domain.*
@@ -36,6 +37,7 @@ fun CommercialHomeScreen(
     viewModel: BusinessViewModel = hiltViewModel(),
     onOrders: (String, String) -> Unit = { _, _ -> },
     onDashboard: (String) -> Unit = {},
+    bottomContentPadding: Dp = 0.dp,
 ) {
     val state by viewModel.commercialHome.collectAsStateWithLifecycle()
     val access = LocalNavigationAccess.current
@@ -52,7 +54,8 @@ fun CommercialHomeScreen(
         { business, store -> dispatch(ChaskiDestinations.STORE_PRODUCT_CONFIGURATION, business, store) { onOffers(business, store) } },
         { access?.refresh() },
         { business, store -> dispatch(ChaskiDestinations.STORE_ORDERS + "/{businessId}/{storeId}", business, store) { onOrders(business,store) } },
-        { business -> dispatch(ChaskiDestinations.COMMERCIAL_DASHBOARD,business) { onDashboard(business) } })
+        { business -> dispatch(ChaskiDestinations.COMMERCIAL_DASHBOARD,business) { onDashboard(business) } },
+        bottomContentPadding = bottomContentPadding)
 }
 
 @Composable
@@ -66,12 +69,14 @@ internal fun CommercialHomeContent(
     onRetry: () -> Unit = {},
     onOrders: (String, String) -> Unit = { _, _ -> },
     onDashboard: (String) -> Unit = {},
+    bottomContentPadding: Dp = 0.dp,
 ) {
     when (state) {
         CommercialHomeState.Loading -> LoadingState()
         is CommercialHomeState.Error -> ErrorState(state.message, onRetry)
         else -> Column(Modifier.fillMaxSize().background(ChaskiBackground)
-            .verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            .verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + bottomContentPadding),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (state) {
                 is CommercialHomeState.Owner -> {
                     HomeHeading("Mi negocio", "Gestiona tu negocio con tus permisos vigentes")

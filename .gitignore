@@ -83,3 +83,4 @@ app/google-services.json
 
 # Logs de medición de latencia (no versionar)
 tools/latency/*.log
+/CONTEXTO_IA_PARA_COMPANERO.md

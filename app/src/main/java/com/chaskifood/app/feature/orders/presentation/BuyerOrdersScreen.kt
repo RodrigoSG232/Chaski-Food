@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -48,11 +49,12 @@ fun BuyerOrdersScreen(
     modifier: Modifier = Modifier,
     header: @Composable () -> Unit = {},
     viewModel: BuyerOrdersViewModel = hiltViewModel(),
+    bottomContentPadding: Dp = 0.dp,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LifecycleResumeEffect(viewModel) { viewModel.refresh(); onPauseOrDispose { } }
     BuyerOrdersContent(state, onSelect = viewModel::select, onRefresh = viewModel::refresh, onLoadMore = viewModel::loadMore,
-        onOpenOrder = onOpenOrder, modifier = modifier, header = header)
+        onOpenOrder = onOpenOrder, modifier = modifier, header = header, bottomContentPadding = bottomContentPadding)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,6 +67,7 @@ internal fun BuyerOrdersContent(
     onOpenOrder: (String) -> Unit,
     modifier: Modifier = Modifier,
     header: @Composable () -> Unit = {},
+    bottomContentPadding: Dp = 0.dp,
 ) {
     val current = state.current
     Column(modifier.fillMaxSize().background(ChaskiBackground)) {
@@ -90,7 +93,7 @@ internal fun BuyerOrdersContent(
                     "Aquí verás tus pedidos entregados, cancelados o rechazados.")
                 // Sin datos aún (pestaña recién elegida): mismo aspecto que la carga, nunca «sin pedidos».
                 current.orders.isEmpty() -> OrdersLoading("Cargando tus pedidos…")
-                else -> LazyColumn(Modifier.fillMaxSize()) {
+                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomContentPadding)) {
                     items(current.orders, key = { it.orderId }) { BuyerOrderRow(it, onClick = { onOpenOrder(it.orderId) }) }
                     item("footer") { ListFooter(state.selected, current, onLoadMore, onRefresh) }
                 }

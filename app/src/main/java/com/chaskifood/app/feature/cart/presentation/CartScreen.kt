@@ -34,10 +34,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,10 +91,24 @@ fun CartScreen(
         onStopOrDispose { viewModel.stopImages() }
     }
     val purchase = LocalProtectedAction.current
+    val snackbar = remember { SnackbarHostState() }
+    val undo = state.undoRemoval?.takeIf { it.remainingCart == state.cart }
+    LaunchedEffect(undo?.id) {
+        if (undo == null) return@LaunchedEffect
+        try {
+            if (snackbar.showSnackbar("${undo.item.productName} eliminado del carrito.", actionLabel = "Deshacer",
+                    withDismissAction = true, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
+                purchase { viewModel.undoRemoval(undo.id) }
+            }
+        } finally {
+            viewModel.dismissUndoRemoval(undo.id)
+        }
+    }
     Scaffold(
         modifier = modifier,
         containerColor = ChaskiBackground,
         topBar = { ChaskiAppBar(title = "Mi carrito", onBackClick = onBack) },
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         CartContent(
             state = state,
@@ -241,7 +260,7 @@ private fun CartReadyContent(
                     )
                 }
             }
-            state.message?.takeIf { state.confirmation == null }?.let { message ->
+            state.message?.takeIf { it.showFeedback && state.confirmation == null }?.let { message ->
                 item(key = "message-${message.id}") {
                     CartFeedbackBanner(message, onDismiss = { onDismissMessage(message.id) },
                         onSelectAddress = onSelectAddress)

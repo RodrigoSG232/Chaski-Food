@@ -14,6 +14,15 @@ class AccessNavigationPolicyTest {
             stores.map { AccessStore("business", it, AccessBusinessStatus.APPROVED, AccessStoreStatus.ACTIVE, AccessOperationalStatus.CLOSED) },
             AccessExclusivity.VERIFIED))
     private fun owner(status: AccessBusinessStatus = AccessBusinessStatus.APPROVED) = AccessOwnership("business", "buyer", status)
+    @Test fun `asistente permite sesiones resueltas de cualquier experiencia sin ampliar compras`() {
+        for (access in listOf(resolved(), resolved(owner()), resolved(owner(AccessBusinessStatus.SUSPENDED)),
+            resolved(stores = listOf("one"), manager = true), resolved(admin = true))) {
+            assertTrue(AccessNavigationPolicy.allows(access, ChaskiDestinations.ASSISTANT))
+        }
+        assertFalse(AccessNavigationPolicy.allows(AccessResolution.SignedOut, ChaskiDestinations.ASSISTANT))
+        assertFalse(AccessNavigationPolicy.allows(resolved(owner()), ChaskiDestinations.CHECKOUT))
+        assertFalse(AccessNavigationPolicy.allows(resolved(stores = listOf("one"), manager = true), ChaskiDestinations.CHECKOUT))
+    }
     @Test fun `dashboard exige negocio propio o asignacion verificada`() {
         val route=ChaskiDestinations.COMMERCIAL_DASHBOARD
         assertTrue(AccessNavigationPolicy.allows(resolved(owner()),route,"business"))

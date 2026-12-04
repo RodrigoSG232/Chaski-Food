@@ -17,7 +17,7 @@ object AccessNavigationPolicy {
         ChaskiDestinations.ADMIN_BUSINESS_SUPERVISION, ChaskiDestinations.ADMIN_AUDIT_LOG,
         ChaskiDestinations.ADMIN_PICKUP_INCIDENTS, ChaskiDestinations.ADMIN_COLLECTION_REVIEWS,
         ChaskiDestinations.ADMIN_ORDER_INCIDENTS)
-    private val personalRoutes = setOf(ChaskiDestinations.MAIN, ChaskiDestinations.PROFILE_INFO,
+    private val personalRoutes = setOf(ChaskiDestinations.MAIN, ChaskiDestinations.PROFILE_INFO, ChaskiDestinations.ASSISTANT,
         ChaskiDestinations.ADDRESS_BOOK,
         ChaskiDestinations.ADD_LOCATION, ChaskiDestinations.LOCATIONS)
     fun allows(resolution: AccessResolution?, route: String?, businessId: String? = null,

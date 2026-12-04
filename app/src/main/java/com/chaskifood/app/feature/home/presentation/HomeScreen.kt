@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.chaskifood.app.R
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -81,6 +82,7 @@ fun HomeScreen(
     onRestaurantClick: (String) -> Unit = {},
     onOpenLocations: () -> Unit = {},
     onOpenCart: () -> Unit = {},
+    bottomContentPadding: Dp = 0.dp,
     cartUnits: Long? = null,
     availableStoresViewModel: AvailableStoresViewModel = hiltViewModel(),
     /** HU12 D: the shared search state (same loaded offer as Buscar); null in previews/tests without discovery. */
@@ -95,7 +97,7 @@ fun HomeScreen(
         modifier = modifier
             .fillMaxSize()
             .background(ChaskiBackground),
-        contentPadding = PaddingValues(bottom = ChaskiDimens.SpacingXxl),
+        contentPadding = PaddingValues(bottom = ChaskiDimens.SpacingXxl + bottomContentPadding),
     ) {
         item(key = "appbar") {
             HomeAppBar(
@@ -119,7 +121,8 @@ fun HomeScreen(
             OfferFreshnessBanner(cachedDiscovery.freshness, Modifier.padding(top = ChaskiDimens.SpacingLg))
         }
         item(key = "search-entry") {
-            SearchEntryCard(onOpenSearch, Modifier.padding(horizontal = ChaskiDimens.ScreenPadding).padding(top = ChaskiDimens.SpacingLg))
+            SearchEntryCard(onOpenSearch, Modifier.padding(horizontal = ChaskiDimens.ScreenPadding)
+                .padding(top = ChaskiDimens.SpacingLg, bottom = ChaskiDimens.SpacingSm))
         }
         // HU12 D: sections only appear with valid content from the loaded offer; loading/error/coverage states stay in
         // the existing AvailableStoresContent below, so nothing is invented while the offer is not available.
@@ -152,6 +155,7 @@ fun HomeScreen(
                 onSelectAddress = onOpenLocations,
                 onRetry = availableStoresViewModel::retry,
                 onStoreClick = { onRestaurantClick(it.id) },
+                showDeliveryAddress = false,
                 modifier = Modifier.padding(
                     horizontal = ChaskiDimens.ScreenPadding,
                     vertical = ChaskiDimens.SpacingLg,
@@ -183,8 +187,8 @@ private fun HomeAppBar(
         modifier = modifier
             .fillMaxWidth()
             .background(Color.White)
-            .height(72.dp)
-            .padding(horizontal = ChaskiDimens.ScreenPadding),
+            .heightIn(min = 72.dp)
+            .padding(horizontal = ChaskiDimens.ScreenPadding, vertical = ChaskiDimens.SpacingMd),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

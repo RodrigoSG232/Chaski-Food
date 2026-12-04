@@ -2,6 +2,8 @@ package com.chaskifood.app.core.navigation
 
 import com.chaskifood.app.feature.orders.presentation.StoreOrdersScreen
 import com.chaskifood.app.feature.dashboard.presentation.DashboardScreen
+import com.chaskifood.app.feature.assistant.presentation.AssistantScreen
+import com.chaskifood.app.feature.assistant.presentation.AssistantViewModel
 import com.chaskifood.app.feature.orders.presentation.BuyerOrderDetailScreen
 import com.chaskifood.app.feature.orders.presentation.MyOrdersScreen
 
@@ -304,6 +306,7 @@ fun ChaskiNavHost(
                     onOpenCart = {
                         navController.navigate(ChaskiDestinations.CART) { launchSingleTop = true }
                     },
+                    onOpenAssistant = { navController.navigate(ChaskiDestinations.ASSISTANT) { launchSingleTop = true } },
                     onRestaurantClick = { storeId ->
                         navController.navigate(
                             ChaskiDestinations.RESTAURANT_DETAIL.replace("{storeId}", Uri.encode(storeId)),
@@ -566,9 +569,11 @@ fun ChaskiNavHost(
                         navController.navigate(ChaskiDestinations.ADDRESS_BOOK) { launchSingleTop = true }
                     },
                     cartState = cartState,
-                    onAddToCart = { storeId, productId, quantity -> authorize { cartViewModel.addProduct(storeId, productId, quantity) } },
+                    onAddToCart = { storeId, productId, quantity, feedbackKey ->
+                        authorize { cartViewModel.addProduct(storeId, productId, quantity, feedbackKey) }
+                    },
                     onDismissCartMessage = cartViewModel::dismissMessage,
-                    // Tras agregar, se vuelve al catálogo del mismo local para seguir eligiendo (aviso «Ver carrito»).
+                    // Tras agregar, se vuelve al catálogo del mismo local para seguir eligiendo.
                     onAdded = { storeId ->
                         val storeRoute = ChaskiDestinations.RESTAURANT_DETAIL.replace("{storeId}", Uri.encode(storeId))
                         val previous = navController.previousBackStackEntry
@@ -608,6 +613,24 @@ fun ChaskiNavHost(
             protectedComposable(access, navController, ChaskiDestinations.COMMERCIAL_DASHBOARD,
                 arguments = listOf(navArgument("businessId") { type = NavType.StringType })) {
                 DashboardScreen(onBack = { navController.popBackStack() })
+            }
+            protectedComposable(access, navController, ChaskiDestinations.ASSISTANT) { entry ->
+                val mainEntry = remember(entry) {
+                    runCatching { navController.getBackStackEntry(ChaskiDestinations.MAIN) }.getOrNull()
+                }
+                // El chat vive mientras Inicio siga en el back stack; su ViewModel invalida sesión y dirección.
+                val assistantViewModel: AssistantViewModel = if (mainEntry != null) hiltViewModel(mainEntry) else hiltViewModel()
+                AssistantScreen(viewModel = assistantViewModel,
+                    onBack = { navController.popBackStack() }, onSearch = { navController.openMainTab(FlowTab.Search) },
+                    canBrowseProducts = access.allows(ChaskiDestinations.CART),
+                    onSelectAddress = { navController.navigate(ChaskiDestinations.ADDRESS_BOOK) { launchSingleTop = true } },
+                    onStore = { storeId ->
+                        navController.navigate(ChaskiDestinations.RESTAURANT_DETAIL.replace("{storeId}", Uri.encode(storeId))) { launchSingleTop = true }
+                    },
+                    onProduct = { storeId, productId ->
+                        navController.navigate(ChaskiDestinations.PRODUCT_DETAIL.replace("{storeId}", Uri.encode(storeId))
+                            .replace("{productId}", Uri.encode(productId))) { launchSingleTop = true }
+                    })
             }
             protectedComposable(access, navController, ChaskiDestinations.CHECKOUT_RECOVERY) {
                 RealCheckoutScreen(onBack = { navController.popBackStack() },

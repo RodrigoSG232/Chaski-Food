@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.tooling.preview.Preview
@@ -74,6 +75,7 @@ fun AccountScreen(
     onOpenLocations: () -> Unit,
     onRecoverPurchase: () -> Unit = {},
     onOpenMyPurchases: () -> Unit = {},
+    bottomContentPadding: Dp = 0.dp,
     onOpenBusiness: () -> Unit = {},
     onOpenStoreOperations: () -> Unit = {},
     onOpenManageCatalog: () -> Unit = {},
@@ -113,7 +115,7 @@ fun AccountScreen(
         { authorize { viewModel.checkBeforeSignOut(warn = { unsent = it }) {
             viewModel.signOut { protected -> ProfileViewModel.warnIfUnprotected(context, protected); onSignOut() } } } },
         modifier, onRecoverPurchase, onOpenMyPurchases, onOpenAdminPickupIncidents, onOpenAdminCollectionReviews,
-        onOpenAdminOrderIncidents = onOpenAdminOrderIncidents,
+        onOpenAdminOrderIncidents = onOpenAdminOrderIncidents, bottomContentPadding = bottomContentPadding,
         onOpenAdminAccessConflicts = onOpenAdminAccessConflicts,
         verification = verification, onResendVerification = verificationModel::resend, onConfirmVerified = verificationModel::confirmVerified)
 }
@@ -138,13 +140,14 @@ internal fun AccountContent(
     verification: com.chaskifood.app.feature.auth.presentation.EmailVerificationUiState? = null,
     onResendVerification: () -> Unit = {},
     onConfirmVerified: () -> Unit = {},
+    bottomContentPadding: Dp = 0.dp,
 ) {
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(ChaskiBackground)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = ChaskiDimens.ScreenPadding),
+            .padding(start = ChaskiDimens.ScreenPadding, end = ChaskiDimens.ScreenPadding, bottom = bottomContentPadding),
     ) {
         Spacer(Modifier.height(ChaskiDimens.SpacingLg))
 

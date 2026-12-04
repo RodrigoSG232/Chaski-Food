@@ -59,6 +59,7 @@ fun CartFeedbackBanner(
     onDismiss: () -> Unit,
     onSelectAddress: () -> Unit = {},
 ) {
+    if (!message.showFeedback) return
     val success = message.kind == CartUiMessageKind.Success
     val foreground = if (success) MaterialTheme.colorScheme.onSecondaryContainer
         else MaterialTheme.colorScheme.onErrorContainer
