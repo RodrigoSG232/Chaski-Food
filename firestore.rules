@@ -520,17 +520,6 @@ service cloud.firestore {
         && audit.timestamp == request.time;
     }
 
-    function auditedStore(id) {
-      let audit = getAfter(
-        /databases/$(database)/documents/audit_logs/$(request.resource.data.lastAuditId)
-      ).data;
-
-      return audit.adminUid == request.auth.uid
-        && audit.targetStoreId == id
-        && audit.previousStatus == resource.data.status
-        && audit.newStatus == request.resource.data.status
-        && audit.timestamp == request.time;
-    }
 
     function businessDecision() {
       let oldStatus = resource.data.status;
@@ -618,12 +607,8 @@ service cloud.firestore {
     match /stores/{id} {
       allow read: if signedIn() && readsStore(id, resource.data);
 
-      allow create: if approvedOwner(
-        request.resource.data.businessId
-      )
-        && request.resource.data.status in ['ACTIVE', 'INACTIVE']
-        && request.resource.data.operationalStatus == 'OPEN'
-        && validStoredImageUrl(request.resource.data.imageUrl);
+      // F8: crear locales y cambiar su status (ACTIVE/INACTIVE/SUSPENDED) solo vía foodApi (Admin SDK, auditado).
+      allow create: if false;
 
       allow update: if (
         approvedOwner(resource.data.businessId)
@@ -638,17 +623,8 @@ service cloud.firestore {
             'address',
             'latitude',
             'longitude',
-            'phone',
-            'status'
+            'phone'
           ])
-        && (
-          request.resource.data.status == resource.data.status
-          || (
-            resource.data.status != 'SUSPENDED'
-            && request.resource.data.status
-              in ['ACTIVE', 'INACTIVE']
-          )
-        )
       ) || (
         operational(id, resource.data.businessId)
         && request.resource.data.operationalStatus
@@ -660,43 +636,12 @@ service cloud.firestore {
             'pauseReason',
             'operatingHours'
           ])
-      ) || (
-        admin()
-        && auditedStore(id)
-        && request.resource.data.updatedAt == request.time
-        && (
-          (
-            resource.data.status in ['ACTIVE', 'INACTIVE']
-            && request.resource.data.status == 'SUSPENDED'
-            && request.resource.data.suspensionReason.size() > 0
-          )
-          || (
-            resource.data.status == 'ACTIVE'
-            && request.resource.data.status == 'INACTIVE'
-            && get(
-              /databases/$(database)/documents/business_requests/$(resource.data.businessId)
-            ).data.status == 'APPROVED'
-            && getAfter(
-              /databases/$(database)/documents/business_requests/$(resource.data.businessId)
-            ).data.status == 'SUSPENDED'
-          )
-          || (
-            resource.data.status == 'SUSPENDED'
-            && request.resource.data.status == 'ACTIVE'
-            && getAfter(
-              /databases/$(database)/documents/business_requests/$(resource.data.businessId)
-            ).data.status == 'APPROVED'
-          )
-        )
-        && request.resource.data.diff(resource.data)
-          .affectedKeys()
-          .hasOnly([
-            'status',
-            'suspensionReason',
-            'lastAuditId',
-            'updatedAt'
-          ])
       );
+    }
+
+    // F8: registro de operaciones de ciclo de vida de locales (solo foodApi / Admin SDK).
+    match /store_lifecycle_operations/{id} {
+      allow read, write: if false;
     }
 
     match /store_managers/{id} {
