@@ -82,6 +82,8 @@ Código en `functions/` (TypeScript, Node 22, npm con `package-lock.json`, `fire
 
 **`checkoutApi` fue eliminada el 31-10-2026** (era un backend antiguo con tarifa fija, código fuera del repo). No debe volver a usarse ni recrearse; todo pasa por `foodApi`.
 
+**Funciones fuera de `main` (03-12-2026):** `foodAssistant` (callable del asistente, Rodrigo) está publicada en Cloud desde la rama `IA` y aún no forma parte de `main` (`1d4330c`); su descripción se incorporará a esta tabla al fusionarse esa rama. `riderApi` (HU22, privada por IAM) sí está en `main` (§4). Por eso todo despliegue de Functions es **selectivo**: `firebase deploy --only functions:food-local:<nombres>`.
+
 Estructura: `foodApiHandler.ts` (enrutado HTTP y traducción de errores) → servicios por dominio: `access/` (coordinador HU34), `eligibility/`, `delivery/` (HU15), `orders/` (HU16), `notifications/` (dispositivos, procesador de eventos, FCM), `auth/verifyBuyerToken.ts` (verificación de ID token con revocación) y `runtimeEnvironment.ts` (decide LOCAL/CLOUD y rechaza configuraciones mezcladas).
 
 ### Endpoints (prefijo `/api/v1/`, todos con `Authorization: Bearer <Firebase ID token>`)
@@ -128,6 +130,11 @@ El detalle `GET me/orders/{orderId}` (`buyerOrdersPolicy.projectBuyerOrderDetail
 
 ### Avisos (HU16/HU24)
 `newOrderNotifier` procesa `NEW_ORDER` para el responsable y los eventos `buyer_notice_*` para el comprador. Cada cambio relevante crea el evento dentro de la misma transacción que modifica el pedido; la entrega FCM va aparte. El procesador usa lease (3 min), hasta 5 intentos con backoff y progreso por dispositivo (`order_events/{id}/deliveries`). Reautoriza la asignación del responsable o la propiedad del pedido y el dispositivo antes de enviar. FCM: prioridad alta, `ttl` 5 min; solo incluye identificadores y tipo. Estados finales: `SENT`, `NO_RECIPIENTS` (sin dispositivos; **no se reintenta**), `FAILED_PERMANENT`, `EXHAUSTED`. Cerrar sesión retira el dispositivo (`DELETE devices`). Al abrir el aviso, Android navega a la bandeja o al detalle y consulta foodApi; el push no determina el estado vigente.
+
+### Ciclo de vida de locales y conflictos de roles (E1, 04-12-2026)
+- **HU08:** `POST /api/v1/stores`, `/stores/{id}/status` y `/admin/stores/{id}/status` (`stores/storeLifecycleService.ts`). Las reglas niegan al cliente crear locales o cambiar `status`; `storeLifecycleRevision` en `business_requests` serializa estas operaciones con la suspensión del negocio.
+- **HU34:** `GET /api/v1/admin/access/conflicts[/{id}]` y la acción `RESOLVE_CONFLICT` en `/access/operations`, solo para admin con correo verificado. El contador `verifiedManagerAssignments` del índice permite a las reglas bloquear ambas ramas comerciales (falla cerrado sin contador).
+- **HU25:** el núcleo `appendMessage` es común a comprador y repartidor; los adaptadores HTTP de `riderApi` para el chat siguen fuera de Git hasta acordar el contrato con Rider.
 
 ## 4. Firestore
 

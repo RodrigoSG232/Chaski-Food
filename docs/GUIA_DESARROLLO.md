@@ -125,6 +125,8 @@ Resultado de referencia (29-11, obtenido antes de los commits finales, con el pr
 
 **Medición de latencias `ChaskiAccess` (solo debug).** 1) Instalar el build debug (LOCAL o CONECTADO, indicándolo). 2) `adb logcat -c` y luego `adb logcat -s ChaskiAccess:D` (PowerShell: `adb logcat -s ChaskiAccess:D | Tee-Object accesos.txt`). 3) Ejercitar: arranque en frío, espera de renovación (≥ 50 s), segundo plano > 60 s y regreso, modo avión y regreso. 4) Extraer los valores `access facts ms=…` y `access facts cancelled ms=…` y contar `access renewal retry`. 5) Registrar mínimo, mediana y máximo por red (Wi-Fi, 4G, 3G simulada) y compararlos con el timeout efectivo de 10 s de la renovación y el presupuesto de 25 s. Las trazas no contienen tokens, UID ni correos; aun así, no publicar los logs completos.
 
+**Pruebas del chat del repartidor (E1):** `deliveryChatRider` está registrada en la suite `local` solo en la copia de trabajo, junto a sus archivos sin commit; la versión guardada en Git no la incluye hasta acordar el contrato con Rider. Si el `google-services.json` activo es el de CONECTADO, compila y prueba con las tres propiedades de §2.3; en LOCAL, usa la plantilla demo (`validateDebugFirebaseConfiguration` detiene la mezcla).
+
 ### 2.3 CONECTADO (Firebase real)
 1. Coloca el JSON **legítimo** de `chaski-food-9adba` en `app/src/debug/google-services.json` (pídelo por el canal interno; nunca a Git).
 2. Compila e instala:
@@ -281,5 +283,15 @@ Informa siempre qué se ejecutó realmente, con su resultado, y también los fal
 Nunca copies el secreto real para que pase una prueba LOCAL.
 
 **Estado (15-11-2026, D1):** con el fixture de rutas, el secreto ficticio y las pruebas actualizadas a la tarifa v2, la batería completa da 197/197. En Windows con Node 24 se observaron caídas intermitentes de `node.exe` (`0xC0000409`) al lanzar procesos hijos. Si un archivo falla sin aserción, repítelo aislado antes de diagnosticar un defecto. La guía recomienda Node 22.
+
+### 6.4 Medición de latencia del acceso compartido (HU34, 03-12-2026)
+`SharedAccessContext` registra en el tag `ChaskiAccess` (solo `BuildConfig.DEBUG`) las líneas `access facts ms=<n> result=… problem=…`, `access renewal retry left=<n>` y `access facts cancelled ms=<n>`. El APK 1.2.0-e6 instalado es *debug*, así que las trazas existen; en un release no aparecen.
+1. Conectar el celular y comprobar `adb devices` (un único dispositivo, o usar `-s <serie>`).
+2. Vaciar el buffer: `adb logcat -c`.
+3. Capturar solo el tag: `adb logcat -s ChaskiAccess:D > tools/latency/chaski-access.log` (dejarlo corriendo).
+4. Usar la app de forma normal (abrir, pasar a segundo plano, volver, cambiar de pestaña, esperar renovaciones de 50 s; opcionalmente un corte de red breve para observar reintentos). Apuntar el escenario y la red (wifi/datos).
+5. Detener con Ctrl+C y calcular: `powershell -ExecutionPolicy Bypass -File tools/latency/chaski-access-latency.ps1 -Path tools/latency/chaski-access.log` → P50/P95/P99 (rango más cercano) de `access facts ms=`, reintentos, cancelaciones y respuestas con `problem` distinto de `null`.
+- El log solo contiene tiempos y tipos de resultado; aun así no se versiona ni se publica sin revisarlo (no debe contener UID ni correos). Con menos de ~100 muestras el P99 no es representativo.
+- El script está en `tools/latency/chaski-access-latency.ps1` y solo imprime agregados (nunca líneas crudas). `tools/latency/*.log` está en `.gitignore`.
 
 **Gestor de paquetes:** `functions/package.json` declara `packageManager: npm@11.12.1` y existe solo `package-lock.json`. Las menciones a pnpm en auditorías antiguas son históricas.
