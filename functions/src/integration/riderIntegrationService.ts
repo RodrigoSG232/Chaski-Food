@@ -172,7 +172,9 @@ export class RiderIntegrationService{
       const integration=order.riderIntegration,assignment=integration?.assignment;
       if(order.status!=="IN_DELIVERY"||assignment?.id!==tracking.assignmentId||assignment.version!==tracking.assignmentVersion||
         integration.rider?.id!==tracking.riderId)throw new OrderHttpError("ASSIGNMENT_STALE",409);
-      const current=order.riderTracking;
+      // HU23: sequence/recordedAt are scoped to ONE assignment; a sample of a former assignment never blocks the current one.
+      const stored=order.riderTracking;
+      const current=stored&&stored.assignmentId===tracking.assignmentId&&stored.assignmentVersion===tracking.assignmentVersion?stored:null;
       if(tracking.recordedAt.toMillis()>receivedAt.toMillis()+60_000)throw new OrderHttpError("INVALID_REQUEST",422);
       if(current&&tracking.sequence<current.sequence)return {contractVersion:1,orderId,assignmentVersion:tracking.assignmentVersion,
         acceptedSequence:current.sequence,received:false};
