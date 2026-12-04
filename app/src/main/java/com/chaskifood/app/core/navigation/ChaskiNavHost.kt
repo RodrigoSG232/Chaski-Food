@@ -565,7 +565,9 @@ fun ChaskiNavHost(
                         navController.navigate(ChaskiDestinations.ADDRESS_BOOK) { launchSingleTop = true }
                     },
                     cartState = cartState,
-                    onAddToCart = { storeId, productId, quantity -> authorize { cartViewModel.addProduct(storeId, productId, quantity) } },
+                    onAddToCart = { storeId, productId, quantity, feedbackKey ->
+                        authorize { cartViewModel.addProduct(storeId, productId, quantity, feedbackKey) }
+                    },
                     onDismissCartMessage = cartViewModel::dismissMessage,
                     // Tras agregar, se vuelve al catálogo del mismo local para seguir eligiendo (aviso «Ver carrito»).
                     onAdded = { storeId ->

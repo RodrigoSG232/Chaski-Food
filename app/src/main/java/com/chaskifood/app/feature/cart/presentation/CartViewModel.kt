@@ -6,8 +6,10 @@ import androidx.lifecycle.viewModelScope
 import com.chaskifood.app.core.common.ApiResult
 import com.chaskifood.app.feature.catalog.domain.CatalogRepository
 import com.chaskifood.app.feature.cart.domain.AddToCartRejectionReason
+import com.chaskifood.app.feature.cart.domain.Cart
 import com.chaskifood.app.feature.cart.domain.CartChangeRejectionReason
 import com.chaskifood.app.feature.cart.domain.CartOperationResult
+import com.chaskifood.app.feature.cart.domain.CartProductSnapshot
 import com.chaskifood.app.feature.cart.domain.CartRepository
 import com.chaskifood.app.feature.cart.domain.CartState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -37,6 +39,7 @@ class CartViewModel @Inject constructor(
     private var imageObservation: Job? = null
     private var contextVersion = 0L
     private var nextMessageId = 0L
+    private var confirmationFeedbackKey: String? = null
 
     init {
         observeCart()
@@ -103,16 +106,21 @@ class CartViewModel @Inject constructor(
             contextVersion++
             operationJob?.cancel()
             operationJob = null
+            confirmationFeedbackKey = null
             _uiState.value = CartUiState(source = source)
         } else {
             val pending = current.confirmation
             val stale = pending != null && pending.currentCart != source.cart
+            val pendingFeedbackKey = confirmationFeedbackKey
+            if (stale) confirmationFeedbackKey = null
             _uiState.value = current.copy(
                 source = source,
+                undoRemoval = current.undoRemoval?.takeIf { it.remainingCart == source.cart },
                 productImages = if (current.cart?.businessId == source.cart.businessId) current.productImages else emptyMap(),
                 confirmation = pending.takeUnless { stale },
                 message = if (stale && !current.isBusy) message(
                     "El carrito cambió. Vuelve a agregar el producto para confirmar el cambio de local.",
+                    feedbackKey = pendingFeedbackKey,
                 ) else current.message,
             )
         }
@@ -124,9 +132,9 @@ class CartViewModel @Inject constructor(
     }
 
     @MainThread
-    fun addProduct(storeId: String, productId: String, quantity: Int = 1) {
+    fun addProduct(storeId: String, productId: String, quantity: Int = 1, feedbackKey: String? = null) {
         if (_uiState.value.confirmation != null) return
-        perform(CartUiOperation.Add(productId)) { repository.addProduct(storeId, productId, quantity) }
+        perform(CartUiOperation.Add(productId), feedbackKey = feedbackKey) { repository.addProduct(storeId, productId, quantity) }
     }
 
     /** Recibe una cantidad objetivo; Domain decide si es válida y si requiere lectura remota. */
@@ -139,13 +147,38 @@ class CartViewModel @Inject constructor(
     @MainThread
     fun removeProduct(productId: String) {
         if (_uiState.value.confirmation != null) return
-        perform(CartUiOperation.Remove(productId)) { repository.removeProduct(productId) }
+        val removed = _uiState.value.cart?.items?.firstOrNull { it.productId == productId } ?: return
+        perform(CartUiOperation.Remove(productId), removed) { repository.removeProduct(productId) }
+    }
+
+    @MainThread
+    fun undoRemoval(id: Long) {
+        val current = _uiState.value
+        val undo = current.undoRemoval?.takeIf { it.id == id } ?: return
+        if (current.isBusy || current.confirmation != null) return
+        if (current.cart != undo.remainingCart) {
+            dismissUndoRemoval(id)
+            return
+        }
+        perform(CartUiOperation.Restore(undo.item.productId)) {
+            val result = repository.addProduct(undo.item.storeId, undo.item.productId, undo.item.quantity)
+            // Undo must never propose replacing a cart that changed during remote validation.
+            if (result is CartOperationResult.ConfirmationRequired) {
+                repository.cancelStoreChange(result.token)
+                CartOperationResult.ConfirmationStale
+            } else result
+        }
+    }
+
+    @MainThread
+    fun dismissUndoRemoval(id: Long) {
+        if (_uiState.value.undoRemoval?.id == id) _uiState.value = _uiState.value.copy(undoRemoval = null)
     }
 
     @MainThread
     fun confirmStoreChange(token: String) {
         if (_uiState.value.confirmation?.token != token) return
-        perform(CartUiOperation.Confirm) { repository.confirmStoreChange(token) }
+        perform(CartUiOperation.Confirm, feedbackKey = confirmationFeedbackKey) { repository.confirmStoreChange(token) }
     }
 
     @MainThread
@@ -163,19 +196,23 @@ class CartViewModel @Inject constructor(
         if (_uiState.value.message?.id == id) _uiState.value = _uiState.value.copy(message = null)
     }
 
-    private fun perform(operation: CartUiOperation, block: suspend () -> CartOperationResult?) {
+    private fun perform(operation: CartUiOperation, removed: CartProductSnapshot? = null,
+        feedbackKey: String? = null, block: suspend () -> CartOperationResult?) {
         val current = _uiState.value
         if (current.isBusy || current.source !is CartState.Ready) return
         val version = contextVersion
         val uid = current.cart?.ownerUid
+        val beforeCart = current.cart
         // Se reserva antes del launch: dos pulsaciones en el mismo turno no duplican la llamada.
-        _uiState.value = current.copy(operation = operation, message = null)
+        _uiState.value = current.copy(operation = operation, message = null, undoRemoval = null)
         operationJob = viewModelScope.launch {
             try {
                 val result = block()
                 if (version == contextVersion && _uiState.value.cart?.ownerUid == uid) {
-                    if (result == null) _uiState.value = _uiState.value.copy(confirmation = null)
-                    else receiveResult(result)
+                    if (result == null) {
+                        confirmationFeedbackKey = null
+                        _uiState.value = _uiState.value.copy(confirmation = null)
+                    } else receiveResult(result, removed, beforeCart, feedbackKey)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -183,6 +220,7 @@ class CartViewModel @Inject constructor(
                 if (version == contextVersion) {
                     _uiState.value = _uiState.value.copy(message = message(
                         "No se pudo completar la operación. Revisa el carrito antes de intentarlo otra vez.",
+                        feedbackKey = feedbackKey,
                     ))
                 }
             } finally {
@@ -194,23 +232,35 @@ class CartViewModel @Inject constructor(
         }
     }
 
-    private fun receiveResult(result: CartOperationResult) {
+    private fun receiveResult(result: CartOperationResult, removed: CartProductSnapshot?, beforeCart: Cart?, feedbackKey: String?) {
         when (result) {
             is CartOperationResult.Updated -> {
+                confirmationFeedbackKey = null
                 // No sustituir el flujo por una respuesta que podría ser anterior a otra escritura.
                 val added = _uiState.value.operation == CartUiOperation.Confirm ||
                     _uiState.value.operation is CartUiOperation.Add
+                val restored = _uiState.value.operation is CartUiOperation.Restore
                 _uiState.value = _uiState.value.copy(
                     confirmation = null,
-                    message = if (added) message("Producto agregado al carrito.", CartUiMessageKind.Success) else null,
+                    undoRemoval = removed?.takeIf { item -> beforeCart != null &&
+                        result.cart == beforeCart.withItems(beforeCart.items.filterNot { it.productId == item.productId }) &&
+                        (_uiState.value.cart == beforeCart || _uiState.value.cart == result.cart) }
+                        ?.let { CartRemovalUndo(++nextMessageId, it, result.cart) },
+                    message = when {
+                        restored -> message("Producto recuperado en el carrito.", CartUiMessageKind.Success, feedbackKey = feedbackKey)
+                        added -> message("Producto agregado al carrito.", CartUiMessageKind.Success, feedbackKey = feedbackKey)
+                        else -> null
+                    },
                 )
             }
             is CartOperationResult.ConfirmationRequired -> {
+                confirmationFeedbackKey = feedbackKey.takeIf { result.currentCart == _uiState.value.cart }
                 _uiState.value = if (result.currentCart == _uiState.value.cart) {
                     _uiState.value.copy(confirmation = result, message = null)
                 } else {
                     _uiState.value.copy(confirmation = null, message = message(
                         "El carrito cambió. Vuelve a agregar el producto para confirmar el cambio de local.",
+                        feedbackKey = feedbackKey,
                     ))
                 }
             }
@@ -219,10 +269,13 @@ class CartViewModel @Inject constructor(
             else -> {
                 val invalidatesConfirmation = result == CartOperationResult.ConfirmationStale ||
                     result == CartOperationResult.AddressChanged
+                if (invalidatesConfirmation) confirmationFeedbackKey = null
                 _uiState.value = _uiState.value.copy(
                     confirmation = _uiState.value.confirmation.takeUnless { invalidatesConfirmation },
-                    message = message(result.message(), action =
-                        if (result == CartOperationResult.AddressRequired) CartUiMessageAction.SelectAddress else null),
+                    message = message(if (_uiState.value.operation is CartUiOperation.Restore && result == CartOperationResult.ConfirmationStale)
+                        "El carrito cambió. No pudimos recuperar el producto." else result.message(), action =
+                        if (result == CartOperationResult.AddressRequired) CartUiMessageAction.SelectAddress else null,
+                        feedbackKey = feedbackKey),
                 )
             }
         }
@@ -232,7 +285,8 @@ class CartViewModel @Inject constructor(
         text: String,
         kind: CartUiMessageKind = CartUiMessageKind.Error,
         action: CartUiMessageAction? = null,
-    ) = CartUiMessage(++nextMessageId, text, kind, action)
+        feedbackKey: String? = null,
+    ) = CartUiMessage(++nextMessageId, text, kind, action, feedbackKey)
 }
 
 private fun CartOperationResult.message(): String = when (this) {
