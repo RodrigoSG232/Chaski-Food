@@ -46,6 +46,6 @@ data class CartUiMessage(
     val action: CartUiMessageAction? = null,
     /** UI-only key of the add attempt; never sent to the repository or backend. */
     val feedbackKey: String? = null,
-    /** Some results only trigger navigation and should not display a notice. */
+    /** Controls inline feedback; transient snackbars may still present this result. */
     val showFeedback: Boolean = true,
 )
