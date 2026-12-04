@@ -304,11 +304,30 @@ service cloud.firestore {
         && request.auth.token.get('email_verified', false) == true;
     }
 
+    // F5 (DEC-HU34-11, alternativa B): una cuenta propietaria (APPROVED/SUSPENDED) y responsable VERIFIED a la
+    // vez pierde AMBOS accesos comerciales, sin precedencia. Las compras personales no dependen de estas ramas.
+    // Rama propietario: las reglas no pueden consultar store_managers, así que leen el contador que foodApi
+    // mantiene transaccionalmente en commercial_access_index/uid_*. Sin índice no hay rama de responsable posible
+    // (verifiedManagerBinding lo exige); con índice sin contador (anterior a F5) se falla cerrado hasta PREPARE.
+    function withoutManagerRole() {
+      let path = /databases/$(database)/documents/commercial_access_index/$("uid_" + request.auth.uid);
+      return !exists(path)
+        || get(path).data.get('verifiedManagerAssignments', -1) == 0;
+    }
+
+    // Rama responsable: la fuente autoritativa de propiedad es business_requests/{uid} (id = uid del dueño).
+    function withoutOwnerRole() {
+      let path = /databases/$(database)/documents/business_requests/$(request.auth.uid);
+      return !exists(path)
+        || !(get(path).data.status in ['APPROVED', 'SUSPENDED']);
+    }
+
     function ownsBusiness(id) {
       return signedIn()
         && get(
           /databases/$(database)/documents/business_requests/$(id)
-        ).data.ownerUid == request.auth.uid;
+        ).data.ownerUid == request.auth.uid
+        && withoutManagerRole();
     }
 
     function approvedOwner(id) {
@@ -328,7 +347,8 @@ service cloud.firestore {
         && data.email == request.auth.token.get('email', '').lower()
         && identity.kind == 'UID'
         && identity.authEmail == data.email
-        && get(/databases/$(database)/documents/commercial_access_index/$(identity.emailKey)).data.boundUid == request.auth.uid;
+        && get(/databases/$(database)/documents/commercial_access_index/$(identity.emailKey)).data.boundUid == request.auth.uid
+        && withoutOwnerRole();
     }
 
     function managerOf(id, businessId) {
@@ -404,9 +424,8 @@ service cloud.firestore {
       let businessPath =
         /databases/$(database)/documents/business_requests/$(businessId);
 
+      // F5: sin exists() previos (un get de documento ausente ya deniega) para no sumar llamadas de acceso.
       return signedIn()
-        && exists(storePath)
-        && exists(businessPath)
         && get(storePath).data.businessId == businessId
         && get(storePath).data.status == 'ACTIVE'
         && get(businessPath).data.status == 'APPROVED'
