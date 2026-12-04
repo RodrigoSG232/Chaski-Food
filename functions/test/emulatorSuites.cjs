@@ -12,7 +12,7 @@
 const SUITES = {
   local: [
     "businessSuspensionHttp", "businessSuspensionRace", "buyerNotifications", "catalogReadRules", "commercialConflicts", "dashboardHttp",
-    "deliveryChat", "deliveryChatMaintenance", "deliveryChatRetention", "deliveryChatRules", "deliveryQuotePersistence", "incidentEvidenceAllowlist", "incidentEvidenceRules", "labSeed",
+    "deliveryChat", "deliveryChatMaintenance", "deliveryChatRider", "deliveryChatRetention", "deliveryChatRules", "deliveryQuotePersistence", "incidentEvidenceAllowlist", "incidentEvidenceRules", "labSeed",
     "marketplaceSeed", "orderCancellation", "orderIncidentHttp", "orderNotifications.processor", "orderRatingHttp", "storeContinuity",
     "storeIncidentEvidence", "storeLifecycle", "storeProductConfigMigration",
   ],
