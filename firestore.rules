@@ -814,15 +814,25 @@ service cloud.firestore {
       return chat.buyerUid == request.auth.uid && chat.status == 'OPEN';
     }
 
+    // F7: interruptor efectivo del chat (system_config/delivery_chat, solo Admin SDK). Ausente o enabled != true => cerrado.
+    function deliveryChatEnabled() {
+      return exists(/databases/$(database)/documents/system_config/delivery_chat)
+        && get(/databases/$(database)/documents/system_config/delivery_chat).data.get('enabled', false) == true;
+    }
+
     match /delivery_chats/{chatId} {
       allow read: if signedIn() && resource.data.buyerUid == request.auth.uid;
       allow write: if false;
       match /messages/{messageId} {
         // El comprador solo lee mensajes mientras la conversación esté OPEN; el documento del chat (estado y
         // motivo de cierre) sigue legible para que la app muestre que se cerró.
-        allow read: if signedIn() && chatOpenFor(get(/databases/$(database)/documents/delivery_chats/$(chatId)).data);
+        allow read: if signedIn() && deliveryChatEnabled() && chatOpenFor(get(/databases/$(database)/documents/delivery_chats/$(chatId)).data);
         allow write: if false;
       }
+    }
+
+    match /system_config/{configId} {
+      allow read, write: if false;
     }
 
     match /store_notices/{id} {
