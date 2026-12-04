@@ -148,6 +148,120 @@ class ManageStoresViewModelTest {
         } finally { model.viewModelScope.cancel(); runCurrent(); Dispatchers.resetMain() }
     }
 
+    // F8 (opción B): datos y estado se informan por separado; la lista (listener) es la fuente de verdad.
+    private val inactive = BusinessStore(id = "local", businessId = "owner", name = "Local", status = StoreStatus.INACTIVE)
+    private fun partial(uncertain: Boolean, reason: String) = { _: BusinessStore ->
+        ApiResult.Failure(reason, StoreStatusNotApplied("local", StoreStatus.ACTIVE, reason, uncertain))
+    }
+
+    @Test fun `editar datos y estado con exito total confirma sin estado pendiente`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val stores = TestStores().apply { data.value = ApiResult.Success(listOf(inactive)) }
+        val model = ManageStoresViewModel(stores, TestBusinesses(), TestAuth())
+        var closed = 0
+        try {
+            runCurrent()
+            model.saveStore("local", "owner", "Local", "Dirección", "-12", "-77", "9999999", StoreStatus.ACTIVE) { closed++ }
+            runCurrent()
+            assertEquals(1, closed)
+            assertEquals("Local actualizado con éxito.", model.actionMessage.value)
+            assertNull(model.pendingStatus.value)
+            assertTrue(stores.statusCalls.isEmpty())
+        } finally { model.viewModelScope.cancel(); runCurrent(); Dispatchers.resetMain() }
+    }
+
+    @Test fun `estado rechazado informa datos guardados y no lo presenta como error general`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val stores = TestStores().apply {
+            data.value = ApiResult.Success(listOf(inactive))
+            updateOutcome = partial(uncertain = false, reason = "El negocio no está aprobado; reactiva primero el negocio.")
+        }
+        val model = ManageStoresViewModel(stores, TestBusinesses(), TestAuth())
+        var closed = 0
+        try {
+            runCurrent()
+            model.saveStore("local", "owner", "Nuevo", "Dirección", "-12", "-77", "9999999", StoreStatus.ACTIVE) { closed++ }
+            runCurrent()
+            assertEquals(1, closed) // los datos sí se guardaron: el diálogo se cierra
+            assertEquals("Datos guardados; el cambio de estado no se aplicó: El negocio no está aprobado; reactiva primero el negocio.",
+                model.actionMessage.value)
+            assertEquals(PendingStoreStatus("local", "Nuevo", StoreStatus.ACTIVE,
+                "El negocio no está aprobado; reactiva primero el negocio.", uncertain = false), model.pendingStatus.value)
+            // La lista sigue mostrando el estado real (INACTIVE), no el pedido.
+            assertEquals(StoreStatus.INACTIVE, (model.uiState.value as ManageStoresUiState.Success).stores.single().status)
+
+            // Reintento rechazado otra vez: sigue pendiente con el nuevo motivo.
+            stores.statusResult = ApiResult.Failure("x", StoreStatusNotApplied("local", StoreStatus.ACTIVE, "El estado del local cambió.", false))
+            model.retryStoreStatus(); runCurrent()
+            assertEquals(listOf("local" to StoreStatus.ACTIVE), stores.statusCalls)
+            assertEquals("El estado del local cambió.", model.pendingStatus.value?.reason)
+            assertFalse(model.saving.value)
+        } finally { model.viewModelScope.cancel(); runCurrent(); Dispatchers.resetMain() }
+    }
+
+    @Test fun `resultado incierto se reintenta solo el estado y la lista refleja el resultado`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val stores = TestStores().apply {
+            data.value = ApiResult.Success(listOf(inactive))
+            updateOutcome = partial(uncertain = true, reason = "No se pudo confirmar el resultado. Reintenta con los mismos datos.")
+        }
+        val model = ManageStoresViewModel(stores, TestBusinesses(), TestAuth())
+        try {
+            runCurrent()
+            model.saveStore("local", "owner", "Local", "Dirección", "-12", "-77", "9999999", StoreStatus.ACTIVE) {}
+            runCurrent()
+            assertTrue(model.pendingStatus.value!!.uncertain)
+            assertEquals(1, stores.writeCount) // el reintento no vuelve a escribir los datos
+
+            model.retryStoreStatus(); runCurrent()
+            assertEquals(listOf("local" to StoreStatus.ACTIVE), stores.statusCalls) // mismo local y estado → mismo operationId en datos
+            assertEquals(1, stores.writeCount)
+            assertNull(model.pendingStatus.value)
+            assertEquals("Local ahora está activo.", model.actionMessage.value)
+            stores.data.value = ApiResult.Success(listOf(inactive.copy(status = StoreStatus.ACTIVE))); runCurrent()
+            assertEquals(StoreStatus.ACTIVE, (model.uiState.value as ManageStoresUiState.Success).stores.single().status)
+        } finally { model.viewModelScope.cancel(); runCurrent(); Dispatchers.resetMain() }
+    }
+
+    @Test fun `si el intento incierto si se aplico la recarga lo resuelve sin reenviar`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val stores = TestStores().apply {
+            data.value = ApiResult.Success(listOf(inactive))
+            updateOutcome = partial(uncertain = true, reason = "No se pudo confirmar el resultado.")
+        }
+        val model = ManageStoresViewModel(stores, TestBusinesses(), TestAuth())
+        try {
+            runCurrent()
+            model.saveStore("local", "owner", "Local", "Dirección", "-12", "-77", "9999999", StoreStatus.ACTIVE) {}
+            runCurrent()
+            assertNotNull(model.pendingStatus.value)
+            // El listener recarga el local: el servidor sí aplicó el cambio.
+            stores.data.value = ApiResult.Success(listOf(inactive.copy(status = StoreStatus.ACTIVE))); runCurrent()
+            assertNull(model.pendingStatus.value)
+            assertEquals("Local ahora está activo.", model.actionMessage.value)
+            model.retryStoreStatus(); runCurrent()
+            assertTrue(stores.statusCalls.isEmpty())
+        } finally { model.viewModelScope.cancel(); runCurrent(); Dispatchers.resetMain() }
+    }
+
+    @Test fun `si el local pasa a suspendido el reintento de estado se descarta`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val stores = TestStores().apply {
+            data.value = ApiResult.Success(listOf(inactive))
+            updateOutcome = partial(uncertain = true, reason = "No se pudo confirmar el resultado.")
+        }
+        val model = ManageStoresViewModel(stores, TestBusinesses(), TestAuth())
+        try {
+            runCurrent()
+            model.saveStore("local", "owner", "Local", "Dirección", "-12", "-77", "9999999", StoreStatus.ACTIVE) {}
+            runCurrent()
+            stores.data.value = ApiResult.Success(listOf(inactive.copy(status = StoreStatus.SUSPENDED))); runCurrent()
+            assertNull(model.pendingStatus.value)
+            model.retryStoreStatus(); runCurrent()
+            assertTrue(stores.statusCalls.isEmpty())
+        } finally { model.viewModelScope.cancel(); runCurrent(); Dispatchers.resetMain() }
+    }
+
     @Test fun `editar local suspendido no permite al propietario reactivarlo`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val stores = TestStores()
@@ -208,7 +322,15 @@ private class TestStores : StoreRepository {
         return ApiResult.Success(store)
     }
     override suspend fun createStore(store: BusinessStore) = write(store)
-    override suspend fun updateStore(store: BusinessStore) = write(store)
+    /** Resultado del repositorio real tras guardar los datos (p. ej. parcial con [StoreStatusNotApplied]). */
+    var updateOutcome: ((BusinessStore) -> ApiResult<BusinessStore>)? = null
+    override suspend fun updateStore(store: BusinessStore): ApiResult<BusinessStore> =
+        write(store).let { written -> updateOutcome?.invoke(store) ?: written }
+    val statusCalls = mutableListOf<Pair<String, StoreStatus>>()
+    var statusResult: ApiResult<Unit> = ApiResult.Success(Unit)
+    override suspend fun setStoreStatus(storeId: String, status: StoreStatus): ApiResult<Unit> {
+        statusCalls += storeId to status; return statusResult
+    }
     val revoked = mutableListOf<String>()
     var revokeResult: ApiResult<Unit> = ApiResult.Success(Unit)
     override suspend fun revokeManager(businessId: String, email: String): ApiResult<Unit> { revoked += email; return revokeResult }

@@ -162,3 +162,83 @@ test("HU34 mantiene direcciones personales por UID sin privilegio administrativo
     await Promise.all(paths.map(path => db.doc(path).delete()));
   }
 });
+
+// F5/F6 (DEC-HU34-11, CA34-10): conflicto propietario + responsable VERIFIED sin precedencia y resolución administrativa.
+async function rawOperation(actor: Account, body: Record<string, unknown>) {
+  const r = await fetch(`${backend}/operations`, { method: "POST", headers: { Authorization: `Bearer ${actor.token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return { status: r.status, body: await r.json() as any };
+}
+async function facts(actor: Account) {
+  const r = await fetch(`${backend}/facts`, { headers: { Authorization: `Bearer ${actor.token}` } });
+  return { status: r.status, body: await r.json() as any };
+}
+const uidRevision = async (uid: string) => (await db.doc(`commercial_access_index/uid_${uid}`).get()).get("revision") as number;
+
+test("F5 conflicto bloquea ambas ramas en reglas, conserva lo personal; F6 resolucion administrativa", async () => {
+  const dual = await account(); const ownStore = `${dual.uid}-store`;
+  const operatorStore = `${prefix}-f5-store`;
+  await db.doc(`stores/${operatorStore}`).set({ businessId: owner.uid, status: "ACTIVE", operationalStatus: "OPEN", imageUrl: "" });
+  const prepared = await operation(admin, "PREPARE", 0, { email: dual.email });
+  // El dueño de la tienda puede estar suspendido por pruebas anteriores: la asignación exige APPROVED.
+  await db.doc(`business_requests/${owner.uid}`).update({ status: "APPROVED" });
+  await operation(owner, "ASSIGN", prepared, { businessId: owner.uid, email: dual.email, storeIds: [operatorStore], fullName: "Prueba", phone: "0" });
+  assert.equal((await db.doc(`commercial_access_index/uid_${dual.uid}`).get()).get("verifiedManagerAssignments"), 1);
+  const managerWrite = () => write(dual, `stores/${operatorStore}`, { businessId: owner.uid, status: "ACTIVE", operationalStatus: "PAUSED", imageUrl: "", pauseReason: "F5" });
+  assert.equal(await managerWrite(), 200, "responsable legitimo antes del conflicto");
+  // Conflicto creado fuera de foodApi (Admin SDK / dato antiguo): foodApi lo impide en sus operaciones.
+  await db.doc(`business_requests/${dual.uid}`).set({ ownerUid: dual.uid, status: "APPROVED", businessName: "Dual", ruc: "12345678901" });
+  await db.doc(`stores/${ownStore}`).set({ businessId: dual.uid, status: "ACTIVE", operationalStatus: "OPEN", imageUrl: "" });
+  const ownerWrite = (name: string) => write(dual, `stores/${ownStore}`, { businessId: dual.uid, status: "ACTIVE", operationalStatus: "OPEN", imageUrl: "", name });
+  assert.equal(await managerWrite(), 403, "rama responsable bloqueada");
+  assert.equal(await read(dual, `store_managers/${owner.uid}_${dual.email}`), 403);
+  assert.equal(await ownerWrite("Conflicto"), 403, "rama propietario bloqueada");
+  assert.equal(await write(dual, `stores/${dual.uid}-new`, { businessId: dual.uid, status: "INACTIVE", operationalStatus: "OPEN", imageUrl: "" }), 403);
+  assert.equal(await read(dual, `business_requests/${dual.uid}`), 200, "identidad y estado propios se conservan");
+  const personal = `users/${dual.uid}/addresses/f5-personal`;
+  await db.doc(personal).set({ label: "Prueba", addressText: "Plaza pública de Lima", location: { lat: -12.0464, lng: -77.0428 }, reference: "", instructions: "", createdAt: new Date(), updatedAt: new Date() });
+  assert.equal(await read(dual, personal), 200, "direcciones personales intactas");
+  const conflict = await facts(dual);
+  assert.equal(conflict.status, 409); assert.equal(conflict.body.error, "AUTHORIZATION_CONFLICT");
+
+  const revision = await uidRevision(dual.uid);
+  const base = { action: "RESOLVE_CONFLICT", expectedRevision: revision, businessId: owner.uid, email: dual.email, reason: "Conflicto F5 verificado por soporte" };
+  assert.equal((await rawOperation(owner, { ...base, operationId: `${prefix}-f6-owner` })).status, 403, "solo admin verificado");
+  assert.equal((await rawOperation(admin, { ...base, reason: undefined, operationId: `${prefix}-f6-noreason` })).status, 400, "motivo obligatorio");
+  const none = await rawOperation(admin, { ...base, expectedRevision: await uidRevision(owner.uid), email: owner.email, operationId: `${prefix}-f6-none` });
+  assert.deepEqual([none.status, none.body.error], [409, "CONFLICT_NOT_FOUND"], "sin conflicto explicito no se actua");
+  const resolved = await rawOperation(admin, { ...base, operationId: `${prefix}-f6-ok` });
+  assert.equal(resolved.status, 200, JSON.stringify(resolved.body));
+  assert.equal(resolved.body.conflictRemaining, false);
+  assert.deepEqual(await rawOperation(admin, { ...base, operationId: `${prefix}-f6-ok` }), resolved, "idempotente");
+  assert.equal((await rawOperation(admin, { ...base, reason: "Otro motivo distinto del original", operationId: `${prefix}-f6-ok` })).status, 409, "operationId reutilizado");
+  const row = (await db.doc(`store_managers/${owner.uid}_${dual.email}`).get()).data()!;
+  assert.equal(row.bindingState, "REVOKED"); assert.deepEqual(row.assignedStoreIds, []);
+  assert.equal((await db.doc(`business_requests/${dual.uid}`).get()).get("status"), "APPROVED", "no toca la propiedad");
+  // Revalidación: solo queda la propiedad.
+  assert.equal(await ownerWrite("Resuelto"), 200);
+  assert.equal(await managerWrite(), 403);
+  assert.equal((await facts(dual)).status, 200);
+  await db.doc(personal).delete();
+});
+
+test("F5 indice UID anterior sin contador falla cerrado para el propietario hasta PREPARE", async () => {
+  await db.doc(`business_requests/${owner.uid}`).update({ status: "APPROVED" });
+  const { FieldValue } = await import("firebase-admin/firestore");
+  await db.doc(`commercial_access_index/uid_${owner.uid}`).update({ verifiedManagerAssignments: FieldValue.delete() });
+  const current = (await db.doc(`stores/${store}`).get()).data()!;
+  const ownerUpdate = (name: string) => write(owner, `stores/${store}`, { ...current, name });
+  assert.equal(await ownerUpdate("Sin contador"), 403);
+  await operation(admin, "PREPARE", await uidRevision(owner.uid), { email: owner.email });
+  assert.equal(await ownerUpdate("Con contador"), 200);
+});
+
+test("F8 locales: el cliente no crea locales ni cambia status (propietario ni admin); solo foodApi", async () => {
+  await db.doc(`business_requests/${owner.uid}`).update({ status: "APPROVED" });
+  await operation(admin, "PREPARE", await uidRevision(owner.uid), { email: owner.email });
+  const current = (await db.doc(`stores/${store}`).get()).data()!;
+  assert.equal(await write(owner, `stores/${prefix}-f8-new`, { businessId: owner.uid, status: "INACTIVE", operationalStatus: "OPEN", imageUrl: "" }), 403, "crear local");
+  assert.equal(await write(owner, `stores/${store}`, { ...current, status: current.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" }), 403, "status como propietario");
+  assert.equal(await write(admin, `stores/${store}`, { ...current, status: "SUSPENDED", suspensionReason: "F8", lastAuditId: `${prefix}-f8` }, ["updatedAt"]), 403, "status como admin cliente");
+  assert.equal(await write(owner, `stores/${store}`, { ...current, name: "Nombre F8" }), 200, "edicion de datos sigue permitida");
+  assert.equal(await read(owner, `store_lifecycle_operations/${prefix}-x`), 403);
+});

@@ -100,6 +100,17 @@ class AccessNavigationPolicyTest {
         assertFalse(AccessNavigationPolicy.allows(resolved(admin = true), ChaskiDestinations.MANAGE_STORES))
         assertFalse(AccessNavigationPolicy.allows(resolved(admin = true), "store_orders"))
     }
+    @Test fun `conflictos de roles exigen admin con correo verificado`() {
+        val route = ChaskiDestinations.ADMIN_ACCESS_CONFLICTS
+        assertFalse(AccessNavigationPolicy.allows(resolved(), route))
+        val verified = ResolveAccess()(identity.copy(isAdmin = true, verification = EmailVerification.VERIFIED),
+            AccessFacts.Checked(session, null, emptyList(), emptyList(), AccessExclusivity.VERIFIED))
+        val unverified = ResolveAccess()(identity.copy(isAdmin = true, verification = EmailVerification.UNVERIFIED),
+            AccessFacts.Checked(session, null, emptyList(), emptyList(), AccessExclusivity.VERIFIED))
+        assertTrue(AccessNavigationPolicy.allows(verified, route))
+        assertFalse(AccessNavigationPolicy.allows(unverified, route))
+        assertFalse(AccessNavigationPolicy.allows(AccessResolution.Conflict(session, AccessCapabilities(emptySet())), route))
+    }
     @Test fun `carga error conflicto logout no conceden acceso privado`() {
         val states = listOf(null, AccessResolution.SignedOut, AccessResolution.Loading(session),
             AccessResolution.Error(session, AccessProblem.FACTS_UNAVAILABLE), AccessResolution.Conflict(session, AccessCapabilities(emptySet())))

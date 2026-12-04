@@ -11,17 +11,17 @@
  */
 const SUITES = {
   local: [
-    "businessSuspensionHttp", "businessSuspensionRace", "buyerNotifications", "catalogReadRules", "dashboardHttp",
-    "deliveryChat", "deliveryChatRules", "deliveryQuotePersistence", "incidentEvidenceRules", "labSeed",
-    "marketplaceSeed", "orderCancellation", "orderIncidentHttp", "orderRatingHttp", "storeContinuity",
-    "storeIncidentEvidence", "storeProductConfigMigration",
+    "businessSuspensionHttp", "businessSuspensionRace", "buyerNotifications", "catalogReadRules", "commercialConflicts", "dashboardHttp",
+    "deliveryChat", "deliveryChatMaintenance", "deliveryChatRetention", "deliveryChatRules", "deliveryQuotePersistence", "incidentEvidenceAllowlist", "incidentEvidenceRules", "labSeed",
+    "marketplaceSeed", "orderCancellation", "orderIncidentHttp", "orderNotifications.processor", "orderRatingHttp", "storeContinuity",
+    "storeIncidentEvidence", "storeLifecycle", "storeProductConfigMigration",
   ],
   http: [
     "buyerOrdersHttp", "buyerTrackingHttp", "collectionReconciliation", "commercialAccessHttp", "commercialRules",
-    "deliveryQuoteHttp", "orderNotifications", "riderApiProjection", "riderEndToEnd", "storeEligibilityHttp",
+    "deliveryQuoteHttp", "orderNotifications.http", "riderApiProjection", "riderEndToEnd", "storeEligibilityHttp",
     "storeOrdersHttp",
   ],
-  notifier: ["orderHttp"],
+  notifier: ["orderHttp", "orderNotifications.notifier"],
 };
 const TEST_ENV = {
   GCLOUD_PROJECT: "demo-chaski-hu15",

@@ -13,5 +13,7 @@ test("every *.emulator.ts belongs to exactly one emulator suite", () => {
   const classified = Object.values(SUITES).flat();
   assert.deepEqual([...classified].sort(), sources, "unclassified or missing emulator files");
   assert.equal(new Set(classified).size, classified.length, "a file is in more than one suite");
-  assert.deepEqual(SUITES.notifier, ["orderHttp"], "the real notifier integration must keep its own suite");
+  assert.deepEqual(SUITES.notifier, ["orderHttp", "orderNotifications.notifier"], "the real notifier integration must keep its own suite");
+  // F9: processors invoked directly must never share a run with the deployed trigger that competes for the same event.
+  for (const name of ["orderNotifications.processor", "buyerNotifications"]) assert.ok(SUITES.local.includes(name), `${name} must stay local`);
 });

@@ -165,3 +165,18 @@ test("LOCAL simulator drives the same API and refuses a non-demo environment", a
   await assert.rejects(run(process.execPath, [script, "prepare"], {
     env: { ...env, GCLOUD_PROJECT: "non-demo-project" }, timeout: 10_000 }), /LOCAL_EMULATORS_REQUIRED/);
 });
+
+test("HU23: a stored sample of a former assignment is hidden and never blocks the current assignment's sequence", async () => {
+  const id = await seed(); await move(id);
+  const order = (await db.doc("food_orders/" + id).get()).data()!;
+  const current = order.riderIntegration.assignment;
+  // Synthetic legacy sample (different assignment, higher sequence) written directly: no API path can produce it.
+  await db.doc("food_orders/" + id).update({ riderTracking: { assignmentId: current.id + "-old", assignmentVersion: current.version,
+    sequence: 99, riderId: order.riderIntegration.rider.id, latitude: -12.5, longitude: -77.5, accuracyMeters: 10,
+    recordedAt: Timestamp.fromMillis(Date.now() - 1000), estimatedArrivalAt: null, payloadHash: "x", receivedAt: Timestamp.now() } });
+  assert.equal((await read(id)).body.position, null);
+  const sample = hu23Sample(1);
+  const accepted = await gps(id, sample);
+  assert.equal(accepted.status, 200); assert.equal(accepted.body.received, true); assert.equal(accepted.body.acceptedSequence, 1);
+  assert.equal((await read(id)).body.position.latitude, sample.latitude);
+});

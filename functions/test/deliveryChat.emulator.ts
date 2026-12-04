@@ -1,4 +1,4 @@
-import { after, test } from "node:test";
+import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { initializeApp, deleteApp } from "firebase-admin/app";
@@ -38,6 +38,8 @@ async function readAs(token: string, path: string) {
     { headers: { Authorization: `Bearer ${token}` } })).status;
 }
 const message = (text = "Estoy en la puerta azul") => ({ clientMessageId: randomUUID(), text });
+// F7: the authoritative switch (Admin SDK only) must be enabled; the env guard is the handler flag below.
+before(async () => { await db.doc("system_config/delivery_chat").set({ enabled: true, schemaVersion: 1, updatedAt: Timestamp.now() }); });
 after(async () => { await db.terminate(); await deleteApp(app); });
 
 test("HU25 disabled by default: no conversation is offered nor accepted", async () => {

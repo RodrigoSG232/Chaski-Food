@@ -64,3 +64,33 @@ test("CA34-10: PREPARE/APPROVE y revision administrativa exigen admin con correo
     (e: unknown) => e instanceof CommercialAccessError && e.code === "FORBIDDEN");
   assert.deepEqual(touched, []);
 });
+
+// F5/F6 (DEC-HU34-11): conflicto explícito y comando administrativo de resolución.
+test("F5 conflicto solo con propiedad comercial y asignacion VERIFIED del mismo uid", async () => {
+  const { inAuthorizationConflict } = await import("../src/access/commercialAccessPolicy");
+  assert.equal(inAuthorizationConflict("APPROVED", [row], "u"), true);
+  assert.equal(inAuthorizationConflict("SUSPENDED", [row], "u"), true);
+  assert.equal(inAuthorizationConflict("PENDING_REVIEW", [row], "u"), false);
+  assert.equal(inAuthorizationConflict("APPROVED", [row], "otro"), false);
+  assert.equal(inAuthorizationConflict("APPROVED", [{ ...row, bindingState: "PENDING", boundUid: null }], "u"), false);
+  assert.equal(inAuthorizationConflict("APPROVED", [row], null), false);
+});
+test("F6 RESOLVE_CONFLICT exige negocio, correo y motivo; no admite urgent", () => {
+  const base = { action: "RESOLVE_CONFLICT", operationId: "op-1", expectedRevision: 2, businessId: "b", email: "U@Example.test" };
+  assert.equal(parseCommercialCommand({ ...base, reason: "  Conflicto verificado  " }).reason, "Conflicto verificado");
+  for (const bad of [base, { ...base, reason: "corto" }, { ...base, reason: "x".repeat(301) },
+    { ...base, reason: "Conflicto verificado", urgent: true }, { ...base, businessId: undefined, reason: "Conflicto verificado" },
+    { ...base, email: "no-es-correo", reason: "Conflicto verificado" }]) {
+    assert.throws(() => parseCommercialCommand(bad), CommercialAccessError);
+  }
+  assert.throws(() => parseCommercialCommand({ action: "REVOKE", operationId: "op", expectedRevision: 0, businessId: "b", email: "u@example.test", reason: "Sin urgent no vale" }), CommercialAccessError);
+});
+test("F6 continuidad: acknowledgeOrdersNeedingAttention solo true y solo en RESOLVE_CONFLICT; entra en el requestHash", () => {
+  const base = { action: "RESOLVE_CONFLICT", operationId: "op-1", expectedRevision: 2, businessId: "b", email: "u@example.test", reason: "Conflicto verificado" };
+  assert.equal(parseCommercialCommand({ ...base, acknowledgeOrdersNeedingAttention: true }).acknowledgeOrdersNeedingAttention, true);
+  for (const bad of [{ ...base, acknowledgeOrdersNeedingAttention: false }, { ...base, acknowledgeOrdersNeedingAttention: "true" },
+    { action: "REVOKE", operationId: "op", expectedRevision: 0, businessId: "b", email: "u@example.test", acknowledgeOrdersNeedingAttention: true }]) {
+    assert.throws(() => parseCommercialCommand(bad), CommercialAccessError);
+  }
+  assert.notEqual(digest(parseCommercialCommand({ ...base })), digest(parseCommercialCommand({ ...base, acknowledgeOrdersNeedingAttention: true })));
+});
