@@ -43,8 +43,7 @@ fun DeliveryChatScreen(onBack: () -> Unit, viewModel: DeliveryChatViewModel = hi
                 ChaskiButton("Actualizar", onClick = viewModel::refresh, variant = ChaskiButtonVariant.Outlined)
             }
             is ChatScreenState.Closed -> Column(Modifier.padding(ChaskiDimens.ScreenPadding)) {
-                Info(if (screen.reason == "RIDER_RELEASED") "El repartidor anterior ya no participa. Cuando otro repartidor acepte tu pedido, podrás escribirle en una conversación nueva."
-                    else "La entrega terminó. Esta conversación ya no admite mensajes.")
+                Info(closedChatMessage(screen.reason))
                 if (screen.reason == "RIDER_RELEASED") ChaskiButton("Actualizar", onClick = viewModel::refresh, variant = ChaskiButtonVariant.Outlined)
             }
             ChatScreenState.AccessLost -> Column(Modifier.padding(ChaskiDimens.ScreenPadding)) {
@@ -100,4 +99,14 @@ private fun Bubble(text: String, mine: Boolean, meta: String?) {
 private fun Info(text: String) {
     Text(text, Modifier.fillMaxWidth().padding(ChaskiDimens.ScreenPadding).background(Color(0xFFF2F2F2), RoundedCornerShape(8.dp))
         .padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = Color(0xFF424242))
+}
+
+/**
+ * Texto para una conversación cerrada según el motivo que decide el backend (D-B7). FEATURE_DISABLED: el chat se
+ * desactivó y se cerró por mantenimiento; no depende del reparto, así que no se ofrece "Actualizar".
+ */
+internal fun closedChatMessage(reason: String?): String = when (reason) {
+    "RIDER_RELEASED" -> "El repartidor anterior ya no participa. Cuando otro repartidor acepte tu pedido, podrás escribirle en una conversación nueva."
+    "FEATURE_DISABLED" -> "La conversación con el repartidor se desactivó temporalmente. Puedes seguir el estado de tu pedido en el seguimiento."
+    else -> "La entrega terminó. Esta conversación ya no admite mensajes."
 }
