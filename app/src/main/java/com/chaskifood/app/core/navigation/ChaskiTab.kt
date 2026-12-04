@@ -44,6 +44,8 @@ object ChaskiDestinations {
     const val ADMIN_BUSINESS_REVIEW = "admin_business_review"
     const val ADMIN_BUSINESS_SUPERVISION = "admin_business_supervision"
     const val ADMIN_AUDIT_LOG = "admin_audit_log"
+    /** F6 (DEC-HU34-11): conflictos de roles; solo admin con correo verificado. */
+    const val ADMIN_ACCESS_CONFLICTS = "admin_access_conflicts"
     /** HU21-B: incidencias de recojo bloqueado (solo claim admin; excepción acotada a HU34-28). */
     const val ADMIN_PICKUP_INCIDENTS = "admin_pickup_incidents"
     const val ADMIN_COLLECTION_REVIEWS = "admin_collection_reviews"

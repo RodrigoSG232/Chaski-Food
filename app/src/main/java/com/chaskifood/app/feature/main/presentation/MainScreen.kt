@@ -61,6 +61,7 @@ fun MainScreen(
     onOpenAdminPickupIncidents: () -> Unit = {},
     onOpenAdminCollectionReviews: () -> Unit = {},
     onOpenAdminOrderIncidents: () -> Unit = {},
+    onOpenAdminAccessConflicts: () -> Unit = {},
     onOpenManageStores: () -> Unit = {},
     onOpenStoreOrders: (String, String) -> Unit = { _, _ -> },
     onOpenDashboard: (String) -> Unit = {},
@@ -155,6 +156,7 @@ fun MainScreen(
                     onOpenAdminPickupIncidents = onOpenAdminPickupIncidents,
                     onOpenAdminCollectionReviews = onOpenAdminCollectionReviews,
                     onOpenAdminOrderIncidents = onOpenAdminOrderIncidents,
+                    onOpenAdminAccessConflicts = onOpenAdminAccessConflicts,
                     onSignOut = onSignOut,
                 )
             }
