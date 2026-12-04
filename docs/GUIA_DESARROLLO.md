@@ -91,6 +91,16 @@ El proyecto real `chaski-food-9adba` contiene también el mismo marketplace como
 
 La carga administrativa es idempotente, exige credenciales fuera del repositorio, una contraseña fuerte por variable de entorno y la confirmación literal `CHASKI_PERMANENT_SEED_CONFIRM=chaski-food-9adba`. Antes de escribir aborta ante colisiones de UID, correo, documento u objeto. `marketplace:verify:permanent` permite auditar cantidades y vínculos sin mostrar secretos. No se ejecuta como parte de compilaciones, pruebas ni despliegues.
 
+### 2.1.1 Simulación LOCAL del seguimiento (HU23)
+Solo con los emuladores y el APK LOCAL; el script rechaza cualquier proyecto distinto de `demo-chaski-hu15`. Desde `functions/`, con Auth, Firestore y Functions encendidos:
+```powershell
+node scripts/build.cjs
+$env:GCLOUD_PROJECT = 'demo-chaski-hu15'; $env:FIRESTORE_EMULATOR_HOST = '127.0.0.1:8089'; $env:FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099'
+node lib/test/lab/seed.js base          # solo si faltan las identidades del laboratorio (restablece sus datos)
+node lib/test/lab/hu23Simulation.js prepare
+```
+Con el comprador ficticio del laboratorio abierto en el APK LOCAL, ejecutar por separado `assign`, `merchant`, `verify`, `pickup`, `move`, `arrive` y `finish`. Variantes: `no-eta` (muestra sin ETA), `stale` (muestra de hace 3 min, como primera tras `pickup`), `release` (libera antes del recojo; luego `assign` con versión nueva) y `fail` (entrega no exitosa). Para perder la ubicación, dejar de enviar muestras (a los 120 s se advierte antigüedad); para perder la red, detener Functions, sin borrar Firestore. Todas las acciones tras `prepare` pasan por la API real del emulador.
+
 ### 2.2 Pruebas
 | Qué | Comando |
 |---|---|
@@ -102,6 +112,13 @@ La carga administrativa es idempotente, exige credenciales fuera del repositorio
 | Instrumentadas | `.\gradlew.bat :app:connectedDebugAndroidTest` con AVD/teléfono y, si usan Firebase, los emuladores levantados |
 
 Compilar androidTest **no** equivale a ejecutarlas. Ejecuta las pruebas proporcionales al cambio; no toda la batería por rutina.
+
+### 2.2.0 Instrumentadas en AVD (LOCAL)
+- AVD de QA: `ChaskiFood_QA` (API 35, `google_apis` x86_64). El AVD `Pixel_7` (android-37.1 ps16k) no arranca: zygote aborta.
+- Fija siempre el dispositivo: `$env:ANDROID_SERIAL='emulator-5580'` (arrancar con `-port 5580`), porque el teléfono físico puede aparecer en adb y se reserva para CONECTADO.
+- Compila en LOCAL con `-PchaskiFirebaseMode=LOCAL` y `app/src/debug/google-services.json` copiado de la plantilla demo (mejor en un worktree, para no tocar tu configuración personal).
+- Una clase por ejecución: `-Pandroid.testInstrumentationRunnerArguments.class=<clase>`. En PowerShell una lista separada por comas se parte y solo corre la primera.
+- Las pruebas `*EmulatorTest` requieren los emuladores Firebase (Auth, Firestore, Storage y Functions) en `10.0.2.2`: ejecútalas dentro de `firebase emulators:exec --project demo-chaski-hu15`.
 
 ### 2.2.1 Suite completa del emulador (procedimiento reproducible, 29-11)
 Valores LOCAL documentados (sin secretos): `CHASKI_RIDER_ACTIVATION=general`, `CHASKI_ROUTE_FIXTURE=enabled`, `CHASKI_NOTIFICATIONS_FIXTURE=enabled` en el **proceso del emulador**; `GCLOUD_PROJECT=demo-chaski-hu15`, `FIRESTORE_EMULATOR_HOST=127.0.0.1:8089`, `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099`, `STORAGE_EMULATOR_HOST=http://127.0.0.1:9199` en el **proceso de las pruebas**.
@@ -148,7 +165,7 @@ Resultado de referencia (29-11, obtenido antes de los commits finales, con el pr
 Nada en Cloud se modifica automáticamente: ni Functions, ni reglas, ni índices, ni datos, ni IAM, ni secretos. Procedimiento usado en HU16/HU34 (desde la raíz, con `node functions/node_modules/firebase-tools/lib/bin/firebase.js` o `npm --prefix functions exec -- firebase`):
 1. Comparar lo publicado con lo local (reglas, índices, funciones) y guardar respaldo de lo publicado.
 2. Ensayo: `deploy --only "functions:food-local:foodApi,functions:food-local:newOrderNotifier" --dry-run --project chaski-food-9adba --non-interactive`.
-3. Despliegue acotado a las funciones exactas. `--force` solo si el CLI lo exige por el aviso de reintentos de `newOrderNotifier`, nunca para aceptar eliminaciones.
+3. Despliegue acotado a las funciones exactas, siempre con `--only functions:food-local:<nombre>[,…]` (foodApi, riderApi, newOrderNotifier). **Nunca** `--only functions` a secas: `foodAssistant` (Rodrigo) comparte el codebase `food-local` y el CLI propondría borrarla. `--force` solo si el CLI lo exige por el aviso de reintentos de `newOrderNotifier`, nunca para aceptar eliminaciones.
 4. Reglas: `deploy --only firestore:rules`; índices: `deploy --only firestore:indexes`. Por separado y verificados.
 5. Verificar después (funciones ACTIVE, `FUNCTION_TARGET`, trigger, llamada sin token → 401, reglas publicadas = archivo local) y probar desde Android.
 
@@ -238,7 +255,7 @@ Buenas prácticas:
 - No se genera un APK por historia ni se cambian `versionName`/`versionCode` al cerrar una historia.
 - Durante el desarrollo: compilar con tareas específicas (`:app:compileDebugKotlin`, `:app:testDebugUnitTest`, `:app:compileDebugAndroidTestKotlin`), probar Functions y el emulador, y corregir.
 - El APK CONECTADO se genera **solo cuando el responsable lo pide** para validar en su dispositivo, y puede incluir varias historias ya probadas.
-- Procedimiento de la ventana de despliegue acumulado (orden, recuperación, APK, humo): [DESPLIEGUE_ACUMULADO.md](DESPLIEGUE_ACUMULADO.md).
+- Procedimiento de la ventana de despliegue acumulado (orden, recuperación, APK, humo): `docs/DESPLIEGUE_ACUMULADO.md` (documento local, fuera de Git).
 
 ## 6. Herramientas y matriz de verificación
 
