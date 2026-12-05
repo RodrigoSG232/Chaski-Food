@@ -10,7 +10,8 @@ Backend independiente para responder preguntas sobre un pedido propio. No reempl
 - No se envían nombre, teléfono, dirección, coordenadas, PIN, UID ni precios unitarios.
 - El modelo no puede cancelar, pagar, reembolsar ni modificar pedidos.
 - Cada solicitud usa un UUID y se persiste en `order_assistant_requests` para evitar repetir una llamada facturable.
-- La función permanece bloqueada si `ORDER_ASSISTANT_ENABLED` no es exactamente `true` o si el proyecto no es `chaski-food-9adba`.
+- La función permanece bloqueada si el parámetro booleano `ORDER_ASSISTANT_ENABLED` no está activo o si el proyecto no es `chaski-food-9adba`.
+- El modelo se selecciona con el parámetro validado `ORDER_ASSISTANT_MODEL`; su valor predeterminado es `gemini-3.8-flash`.
 
 ## Estructura
 

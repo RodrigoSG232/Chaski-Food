@@ -1,7 +1,7 @@
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
-import { defineString } from "firebase-functions/params";
+import { defineBoolean, defineString } from "firebase-functions/params";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { FirestoreOrderDocumentSource, OrderContextReader } from "./orderContext";
 import { parseOrderAssistantRequest } from "./orderAssistantPolicy";
@@ -10,6 +10,20 @@ import { vertexOrderAssistantProvider } from "./vertexProvider";
 
 const runtimeAccount = defineString("ORDER_ASSISTANT_RUNTIME", {
   default: "order-assistant@chaski-food-9adba.iam.gserviceaccount.com",
+});
+
+const assistantEnabled = defineBoolean("ORDER_ASSISTANT_ENABLED", {
+  default: false,
+});
+
+const assistantModel = defineString("ORDER_ASSISTANT_MODEL", {
+  default: "gemini-3.8-flash",
+  input: {
+    text: {
+      validationRegex: /^gemini-[a-z0-9.-]+$/,
+      validationErrorMessage: "Configura un identificador válido de modelo Gemini.",
+    },
+  },
 });
 
 export const foodOrderAssistant = onCall({
@@ -23,7 +37,7 @@ export const foodOrderAssistant = onCall({
   if (!request.auth) throw new HttpsError("unauthenticated", "Inicia sesión para consultar tu pedido.");
   const input = parseOrderAssistantRequest(request.data);
   const projectId = process.env.GCLOUD_PROJECT ?? process.env.GOOGLE_CLOUD_PROJECT;
-  if (projectId !== "chaski-food-9adba" || process.env.ORDER_ASSISTANT_ENABLED !== "true") {
+  if (projectId !== "chaski-food-9adba" || !assistantEnabled.value()) {
     throw new HttpsError("failed-precondition", "El asistente de pedidos todavía no está activado.");
   }
   const app = getApps().find(candidate => candidate.name === "[DEFAULT]") ?? initializeApp({projectId});
@@ -36,7 +50,7 @@ export const foodOrderAssistant = onCall({
       input,
       new OrderContextReader(new FirestoreOrderDocumentSource(db)),
       new FirestoreOrderAssistantRequestStore(db),
-      vertexOrderAssistantProvider(projectId, process.env.ORDER_ASSISTANT_MODEL ?? "gemini-3.8-flash"),
+      vertexOrderAssistantProvider(projectId, assistantModel.value()),
     );
   } catch (error) {
     if (error instanceof HttpsError) throw error;
