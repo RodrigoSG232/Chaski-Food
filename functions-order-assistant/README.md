@@ -12,7 +12,7 @@ Backend independiente para responder preguntas sobre un pedido propio. No reempl
 - Cada solicitud usa un UUID y se persiste en `order_assistant_requests` para evitar repetir una llamada facturable.
 - Cada intercambio completado se guarda por usuario y pedido en `order_assistant_threads/*/order_assistant_exchanges`.
 - Android recupera como máximo los últimos 20 intercambios; el modelo continúa recibiendo solo los últimos 8 mensajes.
-- Cada intercambio incluye `expiresAt` a 30 días. La política TTL está declarada en `firestore.indexes.json` y puede eliminarlo hasta 24 horas después de vencer.
+- Cada hilo e intercambio incluye `expiresAt` a 30 días. Las políticas TTL están declaradas en `firestore.indexes.json` y pueden eliminarlos hasta 24 horas después de vencer.
 - El historial solo se consulta o borra mediante la función autenticada; Android no accede directamente a esas colecciones.
 - La función permanece bloqueada si el parámetro booleano `ORDER_ASSISTANT_ENABLED` no está activo o si el proyecto no es `chaski-food-9adba`.
 - El modelo se selecciona con el parámetro validado `ORDER_ASSISTANT_MODEL`; su valor predeterminado es `gemini-3.8-flash`.

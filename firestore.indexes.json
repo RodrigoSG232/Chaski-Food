@@ -98,6 +98,12 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "order_assistant_threads",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
       "collectionGroup": "order_assistant_exchanges",
       "fieldPath": "expiresAt",
       "ttl": true,

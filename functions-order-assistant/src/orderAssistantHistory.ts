@@ -67,11 +67,13 @@ export function persistExchange(
   now: number,
 ): void {
   const threadRef = thread(db, uid, request.orderId);
+  const expiresAt = Timestamp.fromMillis(now + RETENTION_MILLIS);
   transaction.set(threadRef, {
     schemaVersion: 1,
     uid,
     orderId: request.orderId,
     updatedAt: Timestamp.fromMillis(now),
+    expiresAt,
   }, {merge: true});
   transaction.set(threadRef.collection("order_assistant_exchanges").doc(request.requestId), {
     schemaVersion: 1,
@@ -81,7 +83,7 @@ export function persistExchange(
     question: request.body,
     answer: reply.answer,
     createdAt: Timestamp.fromMillis(reply.generatedAtEpochMillis),
-    expiresAt: Timestamp.fromMillis(now + RETENTION_MILLIS),
+    expiresAt,
   });
 }
 
