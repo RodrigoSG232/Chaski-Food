@@ -1,30 +1,15 @@
-import { getApps, initializeApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
-import { defineBoolean, defineString } from "firebase-functions/params";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { FirestoreOrderDocumentSource, OrderContextReader } from "./orderContext";
 import { parseOrderAssistantRequest } from "./orderAssistantPolicy";
+import {
+  activeOrderAssistantApp,
+  assistantModel,
+  runtimeAccount,
+  verifiedOrderAssistantUid,
+} from "./orderAssistantRuntime";
 import { answerOrderAssistant, FirestoreOrderAssistantRequestStore } from "./orderAssistantService";
 import { vertexOrderAssistantProvider } from "./vertexProvider";
-
-const runtimeAccount = defineString("ORDER_ASSISTANT_RUNTIME", {
-  default: "order-assistant@chaski-food-9adba.iam.gserviceaccount.com",
-});
-
-const assistantEnabled = defineBoolean("ORDER_ASSISTANT_ENABLED", {
-  default: false,
-});
-
-const assistantModel = defineString("ORDER_ASSISTANT_MODEL", {
-  default: "gemini-3.8-flash",
-  input: {
-    text: {
-      validationRegex: /^gemini-[a-z0-9.-]+$/,
-      validationErrorMessage: "Configura un identificador válido de modelo Gemini.",
-    },
-  },
-});
 
 export const foodOrderAssistant = onCall({
   region: "southamerica-west1",
@@ -36,14 +21,13 @@ export const foodOrderAssistant = onCall({
 }, async request => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Inicia sesión para consultar tu pedido.");
   const input = parseOrderAssistantRequest(request.data);
-  const projectId = process.env.GCLOUD_PROJECT ?? process.env.GOOGLE_CLOUD_PROJECT;
-  if (projectId !== "chaski-food-9adba" || !assistantEnabled.value()) {
-    throw new HttpsError("failed-precondition", "El asistente de pedidos todavía no está activado.");
-  }
-  const app = getApps().find(candidate => candidate.name === "[DEFAULT]") ?? initializeApp({projectId});
+  const {app, projectId} = activeOrderAssistantApp();
   try {
-    const uid = await verifiedUid(request.rawRequest.get("authorization"), app.name);
-    if (uid !== request.auth.uid) throw new HttpsError("unauthenticated", "Vuelve a iniciar sesión.");
+    const uid = await verifiedOrderAssistantUid(
+      request.rawRequest.get("authorization"),
+      request.auth.uid,
+      app,
+    );
     const db = getFirestore(app);
     return await answerOrderAssistant(
       uid,
@@ -61,15 +45,3 @@ export const foodOrderAssistant = onCall({
     throw new HttpsError("unavailable", "No pudimos consultar el asistente de pedidos.");
   }
 });
-
-async function verifiedUid(authorization: string | undefined, appName: string): Promise<string> {
-  const match = /^Bearer ([^ ]+)$/.exec(authorization ?? "");
-  if (!match) throw new HttpsError("unauthenticated", "Vuelve a iniciar sesión.");
-  try {
-    const app = getApps().find(candidate => candidate.name === appName);
-    if (!app) throw new Error("APP_NOT_INITIALIZED");
-    return (await getAuth(app).verifyIdToken(match[1], true)).uid;
-  } catch {
-    throw new HttpsError("unauthenticated", "Vuelve a iniciar sesión.");
-  }
-}
