@@ -65,6 +65,38 @@ class OrderAssistantViewModelTest {
         assertNull(viewModel.state.value.error)
     }
 
+    @Test fun `loads the persisted conversation when opening the order`() = runTest {
+        val persisted = listOf(
+            OrderAssistantMessage("request_1:user", "¿Cuánto falta?", true),
+            OrderAssistantMessage("request_1:assistant", "Continúa en preparación.", false),
+        )
+        val repository = object : Repository() {
+            override suspend fun send(request: OrderAssistantRequest) = answer("PREPARING")
+            override suspend fun loadHistory(orderId: String) = persisted
+        }
+        val viewModel = viewModel(repository, Sessions())
+        runCurrent()
+        assertEquals(persisted, viewModel.state.value.messages)
+        assertFalse(viewModel.state.value.loadingHistory)
+    }
+
+    @Test fun `clears the persisted conversation only after backend confirmation`() = runTest {
+        var clears = 0
+        val repository = object : Repository() {
+            override suspend fun send(request: OrderAssistantRequest) = answer("PREPARING")
+            override suspend fun loadHistory(orderId: String) = listOf(
+                OrderAssistantMessage("request_1:user", "Estado", true),
+                OrderAssistantMessage("request_1:assistant", "En preparación", false),
+            )
+            override suspend fun clearHistory(orderId: String) { clears++ }
+        }
+        val viewModel = viewModel(repository, Sessions())
+        runCurrent(); viewModel.clearHistory(); runCurrent()
+        assertEquals(1, clears)
+        assertTrue(viewModel.state.value.messages.isEmpty())
+        assertFalse(viewModel.state.value.clearingHistory)
+    }
+
     @Test fun `a session change clears messages and discards an old response`() = runTest {
         val gate = CompletableDeferred<OrderAssistantAnswer>()
         val repository = object : Repository() {

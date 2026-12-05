@@ -23,6 +23,8 @@ internal data class OrderAssistantUiState(
     val orderId: String,
     val input: String = "",
     val messages: List<OrderAssistantMessage> = emptyList(),
+    val loadingHistory: Boolean = true,
+    val clearingHistory: Boolean = false,
     val sending: Boolean = false,
     val error: String? = null,
     val canRetry: Boolean = false,
@@ -45,17 +47,22 @@ internal class OrderAssistantViewModel @Inject constructor(
     ))
     val state = mutable.asStateFlow()
     private var job: Job? = null
+    private var historyJob: Job? = null
     private var pending: OrderAssistantRequest? = null
 
     init {
+        loadHistory()
         viewModelScope.launch {
             sessions.sessions.drop(1).collect {
                 job?.cancel()
+                historyJob?.cancel()
                 pending = null
                 mutable.value = OrderAssistantUiState(
                     orderId = orderId,
+                    loadingHistory = it.uid != null && orderId.isNotBlank(),
                     error = if (it.uid == null) "Inicia sesión para consultar tu pedido." else null,
                 )
+                if (it.uid != null && orderId.isNotBlank()) loadHistory()
             }
         }
     }
@@ -66,7 +73,8 @@ internal class OrderAssistantViewModel @Inject constructor(
 
     fun send(value: String = mutable.value.input) {
         val text = value.trim()
-        if (orderId.isBlank() || text.isBlank() || mutable.value.sending) return
+        if (orderId.isBlank() || text.isBlank() || mutable.value.sending ||
+            mutable.value.loadingHistory || mutable.value.clearingHistory) return
         val request = OrderAssistantRequest(
             requestId = UUID.randomUUID().toString(),
             orderId = orderId,
@@ -84,7 +92,73 @@ internal class OrderAssistantViewModel @Inject constructor(
     }
 
     fun retry() {
-        if (!mutable.value.sending) pending?.let(::execute)
+        if (mutable.value.sending || mutable.value.loadingHistory || mutable.value.clearingHistory) return
+        pending?.let(::execute) ?: loadHistory()
+    }
+
+    fun clearHistory() {
+        if (orderId.isBlank() || mutable.value.messages.isEmpty() || mutable.value.sending ||
+            mutable.value.loadingHistory || mutable.value.clearingHistory) return
+        val expectedSession = sessions.current()
+        if (expectedSession.uid == null) {
+            mutable.update { it.copy(error = "Inicia sesión para consultar tu pedido.") }
+            return
+        }
+        mutable.update { it.copy(clearingHistory = true, error = null, canRetry = false) }
+        historyJob = viewModelScope.launch {
+            try {
+                repository.clearHistory(orderId)
+                if (!sessions.isCurrent(expectedSession)) return@launch
+                pending = null
+                mutable.update { it.copy(messages = emptyList(), clearingHistory = false) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                if (sessions.isCurrent(expectedSession)) {
+                    mutable.update {
+                        it.copy(
+                            clearingHistory = false,
+                            error = (error as? OrderAssistantUnavailable)?.message
+                                ?: "No pudimos borrar la conversación.",
+                            canRetry = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadHistory() {
+        if (orderId.isBlank()) {
+            mutable.update { it.copy(loadingHistory = false) }
+            return
+        }
+        val expectedSession = sessions.current()
+        if (expectedSession.uid == null) {
+            mutable.update { it.copy(loadingHistory = false, error = "Inicia sesión para consultar tu pedido.") }
+            return
+        }
+        mutable.update { it.copy(loadingHistory = true, error = null, canRetry = false) }
+        historyJob = viewModelScope.launch {
+            try {
+                val messages = repository.loadHistory(orderId)
+                if (!sessions.isCurrent(expectedSession)) return@launch
+                mutable.update { it.copy(messages = messages.takeLast(40), loadingHistory = false) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                if (sessions.isCurrent(expectedSession)) {
+                    mutable.update {
+                        it.copy(
+                            loadingHistory = false,
+                            error = (error as? OrderAssistantUnavailable)?.message
+                                ?: "No pudimos recuperar la conversación.",
+                            canRetry = (error as? OrderAssistantUnavailable)?.retryable == true,
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun execute(request: OrderAssistantRequest) {
