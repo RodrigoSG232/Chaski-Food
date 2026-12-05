@@ -48,6 +48,8 @@ data class OrderAssistantAnswer(
 
 interface OrderAssistantRepository {
     suspend fun send(request: OrderAssistantRequest): OrderAssistantAnswer
+    suspend fun loadHistory(orderId: String): List<OrderAssistantMessage>
+    suspend fun clearHistory(orderId: String)
 }
 
 class OrderAssistantUnavailable(

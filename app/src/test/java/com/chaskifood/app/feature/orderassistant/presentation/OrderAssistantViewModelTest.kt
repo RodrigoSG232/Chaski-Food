@@ -6,6 +6,7 @@ import com.chaskifood.app.feature.cart.data.CartSession
 import com.chaskifood.app.feature.cart.data.CartSessionSource
 import com.chaskifood.app.feature.orderassistant.domain.OrderAssistantAnswer
 import com.chaskifood.app.feature.orderassistant.domain.OrderAssistantOrder
+import com.chaskifood.app.feature.orderassistant.domain.OrderAssistantMessage
 import com.chaskifood.app.feature.orderassistant.domain.OrderAssistantRepository
 import com.chaskifood.app.feature.orderassistant.domain.OrderAssistantRequest
 import com.chaskifood.app.feature.orderassistant.domain.OrderAssistantUnavailable
@@ -39,9 +40,14 @@ class OrderAssistantViewModelTest {
         override fun current() = sessions.value
     }
 
+    private abstract class Repository : OrderAssistantRepository {
+        override suspend fun loadHistory(orderId: String): List<OrderAssistantMessage> = emptyList()
+        override suspend fun clearHistory(orderId: String) = Unit
+    }
+
     @Test fun `retry keeps the request id and does not duplicate the user message`() = runTest {
         val requests = mutableListOf<OrderAssistantRequest>()
-        val repository = object : OrderAssistantRepository {
+        val repository = object : Repository() {
             override suspend fun send(request: OrderAssistantRequest): OrderAssistantAnswer {
                 requests += request
                 if (requests.size == 1) throw OrderAssistantUnavailable("Sin conexión", retryable = true)
@@ -61,7 +67,7 @@ class OrderAssistantViewModelTest {
 
     @Test fun `a session change clears messages and discards an old response`() = runTest {
         val gate = CompletableDeferred<OrderAssistantAnswer>()
-        val repository = object : OrderAssistantRepository {
+        val repository = object : Repository() {
             override suspend fun send(request: OrderAssistantRequest) = gate.await()
         }
         val sessions = Sessions()
@@ -75,7 +81,7 @@ class OrderAssistantViewModelTest {
 
     @Test fun `invalid route never invokes the repository`() = runTest {
         var calls = 0
-        val repository = object : OrderAssistantRepository {
+        val repository = object : Repository() {
             override suspend fun send(request: OrderAssistantRequest): OrderAssistantAnswer {
                 calls++; return answer("PREPARING")
             }

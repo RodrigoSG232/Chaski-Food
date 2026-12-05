@@ -39,4 +39,47 @@ class OrderAssistantMappingTest {
             ("updatedAtEpochMillis" to 2_000.5)))
         assertThrows(IllegalArgumentException::class.java) { mapOrderAssistantReply(imprecise, "order_123") }
     }
+
+    @Test
+    fun `maps persisted exchanges into stable chat messages`() {
+        val messages = mapOrderAssistantHistory(mapOf(
+            "contractVersion" to 1,
+            "orderId" to "order_123",
+            "exchanges" to listOf(mapOf(
+                "requestId" to "request_1",
+                "question" to "¿Cuánto falta?",
+                "answer" to "El pedido continúa en preparación.",
+                "createdAtEpochMillis" to 3_000L,
+            )),
+        ), "order_123")
+        assertEquals(2, messages.size)
+        assertEquals("request_1:user", messages[0].id)
+        assertEquals(true, messages[0].fromUser)
+        assertEquals("request_1:assistant", messages[1].id)
+        assertEquals(false, messages[1].fromUser)
+    }
+
+    @Test
+    fun `rejects history for another order or duplicated exchanges`() {
+        val exchange = mapOf(
+            "requestId" to "request_1",
+            "question" to "Estado",
+            "answer" to "En preparación",
+            "createdAtEpochMillis" to 3_000L,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            mapOrderAssistantHistory(mapOf(
+                "contractVersion" to 1,
+                "orderId" to "other",
+                "exchanges" to emptyList<Any>(),
+            ), "order_123")
+        }
+        assertThrows(IllegalStateException::class.java) {
+            mapOrderAssistantHistory(mapOf(
+                "contractVersion" to 1,
+                "orderId" to "order_123",
+                "exchanges" to listOf(exchange, exchange),
+            ), "order_123")
+        }
+    }
 }

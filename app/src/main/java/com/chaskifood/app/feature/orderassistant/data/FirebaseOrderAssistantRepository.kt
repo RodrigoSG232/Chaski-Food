@@ -2,6 +2,7 @@ package com.chaskifood.app.feature.orderassistant.data
 
 import com.chaskifood.app.feature.cart.data.CartSessionSource
 import com.chaskifood.app.feature.orderassistant.domain.OrderAssistantAnswer
+import com.chaskifood.app.feature.orderassistant.domain.OrderAssistantMessage
 import com.chaskifood.app.feature.orderassistant.domain.OrderAssistantOrder
 import com.chaskifood.app.feature.orderassistant.domain.OrderAssistantRepository
 import com.chaskifood.app.feature.orderassistant.domain.OrderAssistantRequest
@@ -54,6 +55,47 @@ internal class FirebaseOrderAssistantRepository @Inject constructor(
         }
     }
 
+    override suspend fun loadHistory(orderId: String): List<OrderAssistantMessage> =
+        mapOrderAssistantHistory(callHistory(orderId, "LIST"), orderId)
+
+    override suspend fun clearHistory(orderId: String) {
+        val data = callHistory(orderId, "CLEAR") as? Map<*, *>
+            ?: throw OrderAssistantUnavailable("No pudimos borrar la conversación.", retryable = true)
+        if ((data["contractVersion"] as? Number)?.toInt() != 1 || data["orderId"] != orderId ||
+            (data["exchanges"] as? List<*>)?.isNotEmpty() != false) {
+            throw OrderAssistantUnavailable("No pudimos confirmar que la conversación fue borrada.", retryable = true)
+        }
+    }
+
+    private suspend fun callHistory(orderId: String, action: String): Any? {
+        val opened = sessions.current()
+        if (opened.uid == null) throw OrderAssistantUnavailable("Inicia sesión para consultar tu pedido.")
+        try {
+            val result = withTimeoutOrNull(25_000) {
+                functions.getHttpsCallable("foodOrderAssistantHistory").call(mapOf(
+                    "action" to action,
+                    "orderId" to orderId,
+                )).await()
+            } ?: throw OrderAssistantUnavailable("La operación tardó demasiado. Puedes reintentar.", retryable = true)
+            if (!sessions.isCurrent(opened)) {
+                throw OrderAssistantUnavailable("La sesión cambió. Vuelve a abrir el pedido.")
+            }
+            return result.data
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: OrderAssistantUnavailable) {
+            throw error
+        } catch (error: FirebaseFunctionsException) {
+            throw OrderAssistantUnavailable(messageFor(error), retryable = error.code in setOf(
+                FirebaseFunctionsException.Code.DEADLINE_EXCEEDED,
+                FirebaseFunctionsException.Code.INTERNAL,
+                FirebaseFunctionsException.Code.UNAVAILABLE,
+            ))
+        } catch (_: Exception) {
+            throw OrderAssistantUnavailable("No pudimos consultar el historial del asistente.", retryable = true)
+        }
+    }
+
     private fun messageFor(error: FirebaseFunctionsException): String = when (error.code) {
         FirebaseFunctionsException.Code.UNAUTHENTICATED -> "Inicia sesión nuevamente para consultar tu pedido."
         FirebaseFunctionsException.Code.NOT_FOUND -> "No se encontró este pedido o el asistente aún no está publicado."
@@ -77,6 +119,30 @@ internal fun mapOrderAssistantReply(raw: Any?, expectedOrderId: String): OrderAs
     val updatedAt = exactPositiveLong(rawOrder["updatedAtEpochMillis"])
     val generatedAt = exactPositiveLong(data["generatedAtEpochMillis"])
     return OrderAssistantAnswer(answer.trim(), OrderAssistantOrder(orderId, status, updatedAt), generatedAt)
+}
+
+internal fun mapOrderAssistantHistory(raw: Any?, expectedOrderId: String): List<OrderAssistantMessage> {
+    val data = raw as? Map<*, *> ?: error("Invalid order assistant history")
+    require((data["contractVersion"] as? Number)?.toInt() == 1)
+    require(data["orderId"] == expectedOrderId)
+    val exchanges = data["exchanges"] as? List<*> ?: error("Missing order assistant exchanges")
+    require(exchanges.size <= 20)
+    val requestIds = mutableSetOf<String>()
+    return exchanges.flatMap { rawExchange ->
+        val exchange = rawExchange as? Map<*, *> ?: error("Invalid order assistant exchange")
+        val requestId = (exchange["requestId"] as? String)?.takeIf {
+            it.isNotBlank() && it.length <= 128 && requestIds.add(it)
+        } ?: error("Invalid request id")
+        val question = (exchange["question"] as? String)?.takeIf { it.isNotBlank() && it.length <= 1_000 }
+            ?: error("Invalid question")
+        val answer = (exchange["answer"] as? String)?.takeIf { it.isNotBlank() && it.length <= 1_500 }
+            ?: error("Invalid answer")
+        exactPositiveLong(exchange["createdAtEpochMillis"])
+        listOf(
+            OrderAssistantMessage("$requestId:user", question.trim(), fromUser = true),
+            OrderAssistantMessage("$requestId:assistant", answer.trim(), fromUser = false),
+        )
+    }
 }
 
 private fun exactPositiveLong(value: Any?): Long {
