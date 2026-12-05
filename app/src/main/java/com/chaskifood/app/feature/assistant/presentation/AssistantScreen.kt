@@ -6,8 +6,12 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,14 +31,29 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
     viewModel: AssistantViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val canSend = !state.sending && !state.loadingAddress && state.selectedAddress != null
+    val suggestions = remember(state.messages) { assistantSuggestions(state.messages) }
+    val suggestionList = rememberLazyListState()
     val list = rememberLazyListState()
+    LaunchedEffect(suggestions) { suggestionList.scrollToItem(0) }
     LaunchedEffect(state.messages.size, state.sending) {
         if (state.messages.isNotEmpty()) list.animateScrollToItem(state.messages.lastIndex)
+        else list.scrollToItem(0)
     }
     Scaffold(modifier = Modifier.imePadding(), topBar = {
-        TopAppBar(title = { Text("Asistente Chaski") }, navigationIcon = {
+        TopAppBar(title = { Text("Sumac") }, navigationIcon = {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
-        }, actions = { if (canBrowseProducts) TextButton(onClick = onSearch) { Text("Buscar") } })
+        }, actions = {
+            TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                tooltip = { PlainTooltip { Text("Nueva conversación") } }, state = rememberTooltipState()) {
+                IconButton(onClick = viewModel::newConversation,
+                    enabled = state.messages.isNotEmpty() || state.input.isNotEmpty() || state.error != null || state.sending) {
+                    Icon(Icons.Filled.AddComment, contentDescription = "Nueva conversación")
+                }
+            }
+            if (canBrowseProducts) IconButton(onClick = onSearch) {
+                Icon(Icons.Filled.Search, contentDescription = "Buscar")
+            }
+        })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             if (state.loadingAddress || state.selectedAddress == null) {
@@ -53,12 +72,13 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
             LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (state.messages.isEmpty()) item(key = "welcome") { AssistantWelcome() }
                 items(state.messages, key = { it.id }) { message ->
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.fromUser) Alignment.End else Alignment.Start) {
                         Surface(shape = RoundedCornerShape(16.dp), color = if (message.fromUser)
                             MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
                             Column(Modifier.padding(12.dp)) {
-                                if (!message.fromUser) Text(if (message.fromGemini) "Gemini" else "Catálogo Chaski",
+                                if (!message.fromUser) Text("Sumac",
                                     style = MaterialTheme.typography.labelSmall)
                                 Text(message.text)
                             }
@@ -104,9 +124,9 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
                     }
                 }
             }
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(listOf("Almuerzo por menos de S/ 25", "¿Qué locales están abiertos?")) { prompt ->
-                    SuggestionChip(onClick = { viewModel.send(prompt) }, label = { Text(prompt) }, enabled = canSend)
+            LazyRow(state = suggestionList, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(suggestions, key = { it.label }) { suggestion ->
+                    SuggestionChip(onClick = { viewModel.send(suggestion.message) }, label = { Text(suggestion.label) }, enabled = canSend)
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -116,6 +136,29 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
                     Icon(Icons.AutoMirrored.Filled.Send, "Enviar")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AssistantWelcome() {
+    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                    Icon(Icons.Filled.SmartToy, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(12.dp).size(24.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("¡Hola! Soy Sumac", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Tu asistente para elegir qué comer", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text("Puedo recomendarte platos según tu presupuesto y encontrar locales abiertos con cobertura para tu dirección.",
+                style = MaterialTheme.typography.bodyMedium)
+            Text("Cuéntame qué se te antoja o toca una pregunta rápida para empezar.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

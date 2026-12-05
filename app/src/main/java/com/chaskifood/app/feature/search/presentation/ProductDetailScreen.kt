@@ -56,6 +56,7 @@ import com.chaskifood.app.ui.theme.ChaskiBackground
 import com.chaskifood.app.ui.theme.ChaskiDimens
 import com.chaskifood.app.ui.theme.ChaskiPrice
 import java.util.Locale
+import java.util.UUID
 
 @Composable
 fun ProductDetailScreen(
@@ -64,7 +65,7 @@ fun ProductDetailScreen(
     onSignIn: () -> Unit,
     onSelectAddress: () -> Unit,
     cartState: CartUiState,
-    onAddToCart: (String, String, Int) -> Unit,
+    onAddToCart: (String, String, Int, String) -> Unit,
     onDismissCartMessage: (Long) -> Unit,
     modifier: Modifier = Modifier,
     onAdded: (storeId: String) -> Unit = {},
@@ -74,10 +75,12 @@ fun ProductDetailScreen(
     // Solo una confirmación «agregado» posterior a ESTE toque devuelve al catálogo del local; errores y cambios de
     // local siguen resolviéndose aquí.
     var awaitingAddFor by rememberSaveable { mutableStateOf<String?>(null) }
-    val added = cartState.message?.takeIf { it.kind == CartUiMessageKind.Success }
+    var feedbackKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val detailCartState = cartState.copy(message = cartState.feedbackFor(feedbackKey))
+    val added = detailCartState.message?.takeIf { it.kind == CartUiMessageKind.Success }
     LaunchedEffect(added?.id, awaitingAddFor) {
         val storeId = awaitingAddFor
-        if (added != null && storeId != null) { awaitingAddFor = null; onAdded(storeId) }
+        if (added != null && storeId != null) { awaitingAddFor = null; feedbackKey = null; onAdded(storeId) }
     }
     Column(modifier.fillMaxSize().background(ChaskiBackground)) {
         ChaskiAppBar(title = "Detalle del producto", onBackClick = onBack, actions = {
@@ -96,9 +99,11 @@ fun ProductDetailScreen(
                         freshness = current.freshness,
                         quantity = quantity,
                         onQuantityChange = { quantity = it },
-                        cartState = cartState,
+                        cartState = detailCartState,
                         onAddToCart = { storeId, productId, units ->
-                            awaitingAddFor = storeId; onAddToCart(storeId, productId, units)
+                            val key = UUID.randomUUID().toString()
+                            feedbackKey = key; awaitingAddFor = storeId
+                            onAddToCart(storeId, productId, units, key)
                         },
                         onSignIn = onSignIn,
                         onSelectAddress = onSelectAddress,

@@ -50,6 +50,9 @@ object AccessNavigationPolicy {
                 businessId != null && has(AccessCapability.READ_BUSINESS_METRICS)
             route in purchaseRoutes -> has(AccessCapability.START_PURCHASE)
             route in adminRoutes -> access.identity.isAdmin
+            // F6: misma excepción admin, además con correo verificado (igual que el backend).
+            route == ChaskiDestinations.ADMIN_ACCESS_CONFLICTS ->
+                access.identity.isAdmin && access.identity.verification == EmailVerification.VERIFIED
             route in personalRoutes -> true
             route == ChaskiDestinations.BUSINESS_STATUS -> has(AccessCapability.READ_OWN_BUSINESS_STATUS) ||
                 has(AccessCapability.REQUEST_BUSINESS)

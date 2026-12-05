@@ -66,7 +66,8 @@ internal fun SearchEntryCard(onClick: () -> Unit, modifier: Modifier = Modifier)
 
 @Composable
 internal fun HomeSectionTitle(title: String, action: String? = null, onAction: () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = ChaskiDimens.ScreenPadding), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = ChaskiDimens.ScreenPadding)
+        .padding(top = ChaskiDimens.SpacingSm, bottom = ChaskiDimens.SpacingXs), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = ChaskiTextPrimary,
             modifier = Modifier.weight(1f).semantics { heading() })
         if (action != null) TextButton(onClick = onAction) { Text(action) }

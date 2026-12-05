@@ -1,8 +1,8 @@
 import { Auth } from "firebase-admin/auth";
-import { DocumentData, FieldValue, Firestore, Transaction } from "firebase-admin/firestore";
+import { DocumentData, FieldPath, FieldValue, Firestore, Transaction } from "firebase-admin/firestore";
 import { CommercialIdentity } from "../auth/verifyBuyerToken";
 import { Assignment, assignmentFrom, assertExclusive, CommercialAccessError, CommercialCommand,
-  confirmedAssignments, digest, normalizedEmail, ownsCommercialBusiness, validId } from "./commercialAccessPolicy";
+  confirmedAssignments, digest, inAuthorizationConflict, normalizedEmail, ownsCommercialBusiness, validId } from "./commercialAccessPolicy";
 
 export const accessIndex = "commercial_access_index";
 type Subject = { uid: string | null; email: string; emailVerified: boolean };
@@ -21,6 +21,14 @@ const rowHash = (rows: Assignment[]) => digest([...rows].sort((a, b) => a.id.loc
 export const STORE_ATTENTION_STATUSES = ["PENDING_CONFIRMATION", "PREPARING", "READY_FOR_PICKUP"];
 /** Upper bound of orders read to report after an urgent revocation (shown as "100 o más"). */
 const MAX_REPORTED_ORDERS = 100;
+const CONFLICT_PAGE = 20;
+const CONFLICT_PAGE_MAX = 50;
+const ATTENTION_STORE_SCAN = 10;
+export type AffectedOrder = { orderId: string; storeId: string; status: string };
+const coveredByAnotherManager = (managers: Assignment[], row: Assignment, storeId: string) =>
+  managers.some(other => other.id !== row.id && other.bindingState === "VERIFIED" && !!other.boundUid &&
+    other.assignedStoreIds.includes(storeId));
+const maskUid = (uid: string) => uid.length <= 6 ? "***" : `${uid.slice(0, 3)}***${uid.slice(-3)}`;
 
 export class CommercialAccessService {
   constructor(private readonly db: Firestore, private readonly auth: Auth) {}
@@ -65,6 +73,12 @@ export class CommercialAccessService {
       throw new CommercialAccessError("BINDING_OWNED_BY_ANOTHER_UID");
     }
     const sourceHash = rowHash(rows);
+    // F5: the UID index carries the VERIFIED-assignment count that Rules read to block the owner branch.
+    // A present but stale count (Admin SDK write outside foodApi) is detected here instead of trusted.
+    if (!preparing && user && user.verifiedManagerAssignments !== undefined &&
+        user.verifiedManagerAssignments !== confirmedAssignments(rows, subject.uid!).length) {
+      throw new CommercialAccessError("INDEX_INCONSISTENT");
+    }
     // Implicit CLIENT (D2-H1): no index and no commercial evidence at all, read inside this same transaction.
     // Nothing is written here; the first commercial operation creates the index at revision 1. Any trace of
     // ownership, assignment or partial index keeps requiring an authorized preparation.
@@ -84,6 +98,7 @@ export class CommercialAccessService {
     });
     if (ctx.subject.uid) tx.set(this.db.collection(accessIndex).doc(uidKey(ctx.subject.uid)), {
       kind: "UID", schemaVersion: 1, uid: ctx.subject.uid, emailKey: emailKey(ctx.subject.email), authEmail: ctx.subject.email,
+      verifiedManagerAssignments: confirmedAssignments(rows, ctx.subject.uid).length,
       revision, updatedAt: FieldValue.serverTimestamp(),
     });
   }
@@ -99,9 +114,17 @@ export class CommercialAccessService {
     }
   }
 
+  /**
+   * F8: composable owner check inside the caller's transaction (never nested). Reads business_requests/{uid} in `tx`,
+   * so the caller's later writes commit only if the business is still APPROVED and without authorization conflict.
+   */
+  async requireApprovedOwner(tx: Transaction, actor: CommercialIdentity, businessId: string): Promise<void> {
+    await this.requireOwner(tx, actor, businessId);
+  }
+
   async execute(actor: CommercialIdentity, command: CommercialCommand) {
     // DEC-HU34-28: la excepcion administrativa exige claim admin y correo verificado (igual que requireFoodAdmin).
-    if (["PREPARE", "APPROVE"].includes(command.action) && !verifiedAdmin(actor)) throw new CommercialAccessError("FORBIDDEN", 403);
+    if (["PREPARE", "APPROVE", "RESOLVE_CONFLICT"].includes(command.action) && !verifiedAdmin(actor)) throw new CommercialAccessError("FORBIDDEN", 403);
     const auditRef = this.db.doc(`audit_logs/access_${digest([actor.uid, command.operationId])}`);
     const requestHash = digest(command);
     // Recuperar exito previo no exige que la cuenta destinataria siga existiendo.
@@ -112,7 +135,7 @@ export class CommercialAccessService {
     }
     let target: Subject = actor;
     if (["PREPARE", "ASSIGN"].includes(command.action)) target = await this.subject(command.email!);
-    if (command.action === "REVOKE") {
+    if (command.action === "REVOKE" || command.action === "RESOLVE_CONFLICT") {
       const email = normalizedEmail(command.email);
       const mail = (await this.db.collection(accessIndex).doc(emailKey(email)).get()).data();
       target = { uid: mail?.boundUid ?? null, email, emailVerified: false };
@@ -145,6 +168,8 @@ export class CommercialAccessService {
       let ordersNeedingAttention: number | undefined;
       let mutation: (() => void) | undefined;
       let bindingUid = ctx.mail?.boundUid ?? null;
+      let conflictRemaining: boolean | undefined;
+      let affectedOrders: AffectedOrder[] | undefined;
       switch (command.action) {
         case "PREPARE":
           // Recalcula solo metadatos derivados; nunca vincula ni elimina registros antiguos.
@@ -199,6 +224,28 @@ export class CommercialAccessService {
           });
           break;
         }
+        case "RESOLVE_CONFLICT": {
+          // F6 (DEC-HU34-11): verified admin, explicit conflict and explicit assignment; no automatic precedence.
+          // Only the selected manager binding is revoked; the business, stores, orders and accounts are untouched.
+          const id = `${command.businessId}_${target.email}`;
+          const row = rows.find(r => r.id === id);
+          if (!inAuthorizationConflict(ctx.business?.status, rows, target.uid) || !row ||
+              row.bindingState !== "VERIFIED" || row.boundUid !== target.uid) throw new CommercialAccessError("CONFLICT_NOT_FOUND", 409);
+          // Continuity (approved): revoking may leave orders without a manager, but only with an explicit acknowledgement
+          // checked against the orders recalculated HERE, inside the transaction (never against the client's list).
+          affectedOrders = await this.ordersWithoutOtherManager(tx, row, row.assignedStoreIds);
+          if (affectedOrders.length > 0 && command.acknowledgeOrdersNeedingAttention !== true) {
+            throw new CommercialAccessError("ORDERS_NEED_ATTENTION_CONFIRMATION", 409,
+              { ordersNeedingAttention: affectedOrders.length, affectedOrders, revision: ctx.revision });
+          }
+          ordersNeedingAttention = affectedOrders.length;
+          rows = rows.map(r => r.id === id ? { ...r, assignedStoreIds: [], bindingState: "REVOKED", boundUid: null } : r);
+          conflictRemaining = inAuthorizationConflict(ctx.business?.status, rows, target.uid);
+          mutation = () => tx.update(this.db.doc(`store_managers/${id}`), {
+            assignedStoreIds: [], bindingState: "REVOKED", boundUid: null, updatedAt: FieldValue.serverTimestamp(),
+          });
+          break;
+        }
         case "BIND": {
           if (!actor.emailVerified) throw new CommercialAccessError("EMAIL_VERIFICATION_REQUIRED", 403);
           if (rows.some(r => r.bindingState === "LEGACY" || r.bindingState === "RECONCILIATION_REQUIRED")) throw new CommercialAccessError("RECONCILIATION_REQUIRED");
@@ -234,12 +281,17 @@ export class CommercialAccessService {
       ctx.mail = { ...ctx.mail, boundUid: bindingUid };
       this.writeIndex(tx, ctx, rows, revision);
       const result = { action: command.action, revision,
-        ...(command.urgent ? { urgent: true, ordersNeedingAttention: ordersNeedingAttention ?? 0 } : {}) };
+        ...(command.urgent ? { urgent: true, ordersNeedingAttention: ordersNeedingAttention ?? 0 } : {}),
+        ...(conflictRemaining !== undefined ? { conflictRemaining, ordersNeedingAttention: ordersNeedingAttention ?? 0,
+          affectedOrders: affectedOrders ?? [] } : {}) };
       tx.create(auditRef, {
         adminUid: actor.uid, adminEmail: actor.email,
         action: command.action === "APPROVE" ? "APROBAR_NEGOCIO" : command.urgent ? "ACCESS_REVOKE_URGENT" : `ACCESS_${command.action}`,
         targetBusinessId: command.businessId ?? target.uid ?? "", targetBusinessName: ctx.business?.businessName ?? "",
-        targetRuc: ctx.business?.ruc ?? "", details: command.urgent ? command.reason : "Coordinacion comercial", timestamp: FieldValue.serverTimestamp(),
+        targetRuc: ctx.business?.ruc ?? "", details: command.reason ?? "Coordinacion comercial",
+        ...(command.action === "RESOLVE_CONFLICT" ? { conflictOwnerBusinessId: target.uid, conflictAssignmentId: `${command.businessId}_${target.email}`,
+          ordersAttentionAcknowledged: command.acknowledgeOrdersNeedingAttention === true,
+          affectedOrderIds: (affectedOrders ?? []).map(order => order.orderId) } : {}), timestamp: FieldValue.serverTimestamp(),
         previousStatus: ctx.business?.status ?? null, newStatus: command.action === "APPROVE" ? "APPROVED" : ctx.business?.status ?? null,
         requestHash, result,
       });
@@ -309,20 +361,58 @@ export class CommercialAccessService {
    * REVOKE proceeds and reports the number. Runs inside the operation's transaction (concurrency is serialized).
    */
   private async ordersWaitingWithoutManager(tx: Transaction, row: Assignment, lostStoreIds: string[]): Promise<number> {
-    if (row.bindingState !== "VERIFIED" || !lostStoreIds.length) return 0;
-    let waiting = 0;
+    return (await this.ordersWithoutOtherManager(tx, row, lostStoreIds)).length;
+  }
+
+  /** Same D-C10 rule as ordersWaitingWithoutManager, returning the (capped) orders themselves, newest first per store. */
+  private async ordersWithoutOtherManager(tx: Transaction, row: Assignment, lostStoreIds: string[]): Promise<AffectedOrder[]> {
+    if (row.bindingState !== "VERIFIED" || !lostStoreIds.length) return [];
+    const orders: AffectedOrder[] = [];
     const managers = (await tx.get(this.db.collection("store_managers").where("businessId", "==", row.businessId))).docs
       .map(doc => assignmentFrom(doc.id, doc.data()));
     for (const storeId of lostStoreIds) {
-      const covered = managers.some(other => other.id !== row.id && other.bindingState === "VERIFIED" && !!other.boundUid &&
-        other.assignedStoreIds.includes(storeId));
-      if (covered) continue;
-      const pending = await tx.get(this.db.collection("food_orders").where("storeId", "==", storeId)
-        .where("businessId", "==", row.businessId).where("status", "in", STORE_ATTENTION_STATUSES)
-        .orderBy("createdAt", "desc").limit(MAX_REPORTED_ORDERS));
-      waiting += pending.size;
+      if (orders.length >= MAX_REPORTED_ORDERS) break;
+      if (coveredByAnotherManager(managers, row, storeId)) continue;
+      const pending = await tx.get(this.activeOrdersQuery(row.businessId, storeId, MAX_REPORTED_ORDERS - orders.length));
+      for (const doc of pending.docs) orders.push({ orderId: doc.id, storeId, status: String(doc.get("status")) });
     }
-    return Math.min(waiting, MAX_REPORTED_ORDERS);
+    return orders;
+  }
+
+  private activeOrdersQuery(businessId: string, storeId: string, limit: number) {
+    return this.db.collection("food_orders").where("storeId", "==", storeId).where("businessId", "==", businessId)
+      .where("status", "in", STORE_ATTENTION_STATUSES).orderBy("createdAt", "desc").limit(limit);
+  }
+
+  /**
+   * Listing flag «requiere atención», computed from current persisted data (no extra stored field). Bounded per
+   * conflict: 1 query for its VERIFIED rows, 1 per assigned business for the other managers and 1 existence query
+   * (limit 1) per uncovered store, stopping at the first hit and after ATTENTION_STORE_SCAN stores (then "UNKNOWN").
+   * Outside a transaction: a snapshot for triage only; detail and RESOLVE_CONFLICT always recalculate.
+   */
+  private async conflictAttention(uid: string): Promise<"REQUIRED" | "NONE" | "UNKNOWN"> {
+    const rows = (await this.db.collection("store_managers").where("boundUid", "==", uid).get()).docs
+      .map(doc => assignmentFrom(doc.id, doc.data())).filter(r => r.bindingState === "VERIFIED" && r.boundUid === uid);
+    let scanned = 0;
+    for (const row of rows) {
+      const managers = (await this.db.collection("store_managers").where("businessId", "==", row.businessId).get()).docs
+        .map(doc => assignmentFrom(doc.id, doc.data()));
+      for (const storeId of row.assignedStoreIds) {
+        if (coveredByAnotherManager(managers, row, storeId)) continue;
+        if (++scanned > ATTENTION_STORE_SCAN) return "UNKNOWN";
+        if (!(await this.activeOrdersQuery(row.businessId, storeId, 1).get()).empty) return "REQUIRED";
+      }
+    }
+    return "NONE";
+  }
+
+  private async countActiveOrders(tx: Transaction, row: Assignment): Promise<number> {
+    let total = 0;
+    for (const storeId of row.assignedStoreIds) {
+      if (total >= MAX_REPORTED_ORDERS) break;
+      total += (await tx.get(this.activeOrdersQuery(row.businessId, storeId, MAX_REPORTED_ORDERS - total))).size;
+    }
+    return total;
   }
 
   async hasReceivingManager(tx: Transaction, businessId: string, storeId: string): Promise<boolean> {
@@ -370,9 +460,77 @@ export class CommercialAccessService {
       target = mail?.boundUid ? { uid: mail.boundUid, email: normalized, emailVerified: false } : await this.subject(normalized);
     }
     return this.db.runTransaction(async tx => {
-      if (email !== undefined) await this.requireOwner(tx, actor, businessId);
+      // F6: a verified admin reads the target revision to resolve a conflict; the revision grants no ownership.
+      if (email !== undefined && !verifiedAdmin(actor)) await this.requireOwner(tx, actor, businessId);
       const ctx = await this.context(tx, target);
       return { revision: ctx.revision };
+    }, { readOnly: true });
+  }
+
+  /**
+   * F6 (DEC-HU34-11): admin queue of owner+manager conflicts. Candidates are UID indexes with a positive F5 counter
+   * (single-field inequality + __name__ order: automatic index, no composite needed); each costs one extra read of
+   * business_requests/{uid}. An index WITHOUT the counter (pre-F5) is not listed: run the F5 backfill first.
+   * The counter is a derived projection maintained by foodApi; it does not detect arbitrary administrative edits
+   * (detail() re-validates through context(), which raises INDEX_INCONSISTENT on a stale counter).
+   */
+  async listConflicts(actor: CommercialIdentity, cursor?: unknown, rawLimit?: unknown) {
+    if (!verifiedAdmin(actor)) throw new CommercialAccessError("FORBIDDEN", 403);
+    const limit = rawLimit === undefined ? CONFLICT_PAGE : Number(rawLimit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > CONFLICT_PAGE_MAX) throw new CommercialAccessError("INVALID_REQUEST", 400);
+    let after: [number, string] | undefined;
+    if (cursor !== undefined) {
+      try { after = JSON.parse(Buffer.from(String(cursor), "base64url").toString("utf8")); } catch { after = undefined; }
+      if (!Array.isArray(after) || !Number.isSafeInteger(after[0]) || after[0] < 1 || typeof after[1] !== "string" ||
+          !/^uid_[A-Za-z0-9_-]{1,128}$/.test(after[1])) throw new CommercialAccessError("INVALID_REQUEST", 400);
+    }
+    let query = this.db.collection(accessIndex).where("verifiedManagerAssignments", ">", 0)
+      .orderBy("verifiedManagerAssignments").orderBy(FieldPath.documentId()).limit(limit);
+    if (after) query = query.startAfter(after[0], after[1]);
+    const page = await query.get();
+    const items = [];
+    for (const doc of page.docs) {
+      const index = doc.data();
+      if (index.kind !== "UID" || !validId(index.uid) || doc.id !== uidKey(index.uid)) continue;
+      const business = (await this.db.doc(`business_requests/${index.uid}`).get()).data();
+      if (!ownsCommercialBusiness(business?.status)) continue;
+      items.push({ conflictId: index.emailKey as string, email: index.authEmail as string, uidMasked: maskUid(index.uid),
+        ownBusiness: { businessId: index.uid as string, businessName: business?.businessName ?? "", status: business?.status },
+        verifiedManagerAssignments: index.verifiedManagerAssignments as number,
+        attention: await this.conflictAttention(index.uid as string) });
+    }
+    const last = page.docs[page.docs.length - 1];
+    const nextCursor = page.size === limit && last
+      ? Buffer.from(JSON.stringify([last.get("verifiedManagerAssignments"), last.id])).toString("base64url") : null;
+    return { contractVersion: 1, items, scanned: page.size, nextCursor };
+  }
+
+  /** F6: one conflict, re-validated inside a read-only transaction through the same context() used by RESOLVE_CONFLICT. */
+  async conflictDetail(actor: CommercialIdentity, conflictId: string) {
+    if (!verifiedAdmin(actor)) throw new CommercialAccessError("FORBIDDEN", 403);
+    if (!/^email_[0-9a-f]{64}$/.test(conflictId)) throw new CommercialAccessError("INVALID_REQUEST", 400);
+    return this.db.runTransaction(async tx => {
+      const mail = (await tx.get(this.db.collection(accessIndex).doc(conflictId))).data();
+      const uid = mail?.kind === "EMAIL" && validId(mail.boundUid) ? mail.boundUid as string : null;
+      const user = uid ? (await tx.get(this.db.collection(accessIndex).doc(uidKey(uid)))).data() : undefined;
+      if (!uid || !user || typeof user.authEmail !== "string" || emailKey(user.authEmail) !== conflictId) {
+        throw new CommercialAccessError("CONFLICT_NOT_FOUND", 404);
+      }
+      const ctx = await this.context(tx, { uid, email: user.authEmail, emailVerified: false });
+      if (!inAuthorizationConflict(ctx.business?.status, ctx.rows, uid)) throw new CommercialAccessError("CONFLICT_NOT_FOUND", 404);
+      const assignments = [];
+      for (const row of confirmedAssignments(ctx.rows, uid)) {
+        const business = (await tx.get(this.db.doc(`business_requests/${row.businessId}`))).data();
+        assignments.push({ assignmentId: row.id, businessId: row.businessId, businessName: business?.businessName ?? "",
+          businessStatus: business?.status ?? null, storeIds: row.assignedStoreIds,
+          // Distinguishes the stores' active orders from those that really keep no OTHER verified manager (capped at 100).
+          activeOrders: await this.countActiveOrders(tx, row),
+          ...await (async () => { const orders = await this.ordersWithoutOtherManager(tx, row, row.assignedStoreIds);
+            return { activeOrdersWithoutOtherManager: orders.length, affectedOrders: orders }; })() });
+      }
+      return { contractVersion: 1, conflictId, email: ctx.subject.email, uidMasked: maskUid(uid), revision: ctx.revision,
+        ownBusiness: { businessId: uid, businessName: ctx.business?.businessName ?? "", status: ctx.business?.status },
+        assignments, resolution: { action: "RESOLVE_CONFLICT", email: ctx.subject.email, expectedRevision: ctx.revision } };
     }, { readOnly: true });
   }
 

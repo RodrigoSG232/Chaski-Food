@@ -31,6 +31,7 @@ internal class AssistantViewModel @Inject constructor(
     val state = mutable.asStateFlow()
     private var job: Job? = null
     private var pending: AssistantRequest? = null
+    private var conversationGeneration = 0L
     private var session = sessions.current()
     init {
         viewModelScope.launch {
@@ -40,7 +41,7 @@ internal class AssistantViewModel @Inject constructor(
                 val old = mutable.value.selectedAddress
                 val changed = next != session || selected?.id != old?.id || selected?.updatedAtEpochMillis != old?.updatedAtEpochMillis
                 if (changed) {
-                    job?.cancel(); pending = null
+                    cancelPendingRequest()
                     // Conversation context must not carry suggestions from another account/address.
                     mutable.value = AssistantUiState()
                 }
@@ -57,6 +58,14 @@ internal class AssistantViewModel @Inject constructor(
         }
     }
     fun input(text: String) { mutable.update { it.copy(input = text.take(1000)) } }
+    fun newConversation() {
+        cancelPendingRequest()
+        mutable.update { it.copy(input = "", messages = emptyList(), sending = false, error = null, canRetry = false) }
+    }
+    private fun cancelPendingRequest() {
+        conversationGeneration++
+        job?.cancel(); job = null; pending = null
+    }
     fun send(text: String = mutable.value.input) {
         val message = text.trim()
         if (message.isBlank() || mutable.value.sending) return
@@ -74,17 +83,18 @@ internal class AssistantViewModel @Inject constructor(
             mutable.update { it.copy(error = "Inicia sesión para usar el asistente.", sending = false) }; return
         }
         if (!hasAddress(request)) return
+        val expectedConversation = conversationGeneration
         mutable.update { it.copy(sending = true, error = null, canRetry = false) }
         job = viewModelScope.launch {
             try {
                 val reply = repository.send(request)
-                if (!sessions.isCurrent(expected) || !hasAddress(request)) return@launch
+                if (conversationGeneration != expectedConversation || !sessions.isCurrent(expected) || !hasAddress(request)) return@launch
                 mutable.update { it.copy(sending = false, messages = (it.messages + AssistantMessage(
                     UUID.randomUUID().toString(), reply.text, false, reply.offers, reply.fromGemini, reply.stores)).takeLast(40)) }
                 pending = null
             } catch (c: CancellationException) { throw c }
             catch (e: Exception) {
-                if (sessions.isCurrent(expected) && hasAddress(request)) mutable.update { it.copy(sending = false, canRetry = (e as? AssistantUnavailable)?.retryable == true,
+                if (conversationGeneration == expectedConversation && sessions.isCurrent(expected) && hasAddress(request)) mutable.update { it.copy(sending = false, canRetry = (e as? AssistantUnavailable)?.retryable == true,
                     error = (e as? AssistantUnavailable)?.message ?: "No pudimos consultar el asistente.") }
             }
         }

@@ -16,6 +16,17 @@ Verificado: compilación de Functions, 5 unitarias del asistente, 3 pruebas en F
 - Migración N1: 22/22 configuraciones en dos tandas (5 + 17), 0 conflictos y 0 errores; 0 `updatedBy` restantes; 22 registros privados.
 - APK 1.2.0-e6 (versionCode 4, CONECTADO) generado en `C:\Users\dante\Desktop\DSM_PROYECTO\apk_chaski\ChaskiFood-1.2.0-e6-vc4-CONECTADO-1944ef9.apk`. **Instalado** con `adb install -r` en el celular del responsable (LLY-LX3) sobre 3 / 1.1.1-e6, sin desinstalar ni borrar datos; la app arranca sin errores. Pruebas de humo manuales **pendientes**; detalle en DESPLIEGUE_ACUMULADO §9.
 - Sin validar en CONECTADO: las HU que dependen de la prueba manual con el APK nuevo; HU26 con fotos (desactivadas); HU25 (desactivado); integración conjunta con Rider.
+- **Actualización 03-12:** `main` = `1d4330c` (PR #10 de `ramaDante` fusionado). Existe además en Cloud la Function **`foodAssistant`** (callable, Rodrigo), publicada desde la rama `IA` (su documentación indica 02-12, revisión `foodassistant-00003-ciy`; constatada el 03-12) *(Histórico: entonces no estaba en `main`.)* **Actualización 04-12:** `main` = `a0c1aeb` ya incluye la rama IA y `ramaDante` la integró localmente en el merge de E1; el despliegue de Functions sigue siendo selectivo.
+- **Regla de despliegue selectivo (03-12):** desplegar Functions siempre con `firebase deploy --only functions:food-local:<nombre1>,functions:food-local:<nombre2>` (p. ej. `functions:food-local:foodApi`), nunca `--only functions` a secas, mientras convivan ramas con Functions distintas. Antes, comparar `functions:list` con `functions/src/index.ts` de la rama que se despliega.
+
+## 0.B Cierre local E1 — 04-12-2026 (`ramaDante`, sin push ni despliegue)
+- **Commits locales sobre `1d4330c`:** Functions HU34 (conflictos y `RESOLVE_CONFLICT` con confirmación de continuidad), HU23 (tracking por asignación), HU08 (ciclo de vida de locales vía foodApi), HU25 (núcleo compartido de mensajes, control `system_config/delivery_chat`, retención de 15 días), HU26 (fotos por `ALLOWLIST`); reglas HU34, HU08 y HU25 (guardadas en Git, **no publicadas**); Android HU08, HU34 (cola de conflictos del admin verificado) y HU25 (texto de cierre por desactivación); scripts de relleno del contador, cierre y purga de chats, evidencias huérfanas y latencia; un único commit de pruebas.
+- **Verificación del árbol guardado:** Functions unitarias 267/267; emulador local 121/121, http 152/152, notifier 46/46; Android JVM 834/834 y `assembleDebug`. Con el adaptador HU25 (`2319abf`, combinación `e34b0e9` + chat del repartidor): Functions unitarias **273/273** y emulador local **127/127**; http y notifier no dependen de ese cambio.
+- **Instrumentadas Android (ronda del 04-12-2026):** commit probado `e34b0e9`, AVD `ChaskiFood_QA` (API 35, imagen `google_apis` x86_64), modo LOCAL con `google-services.demo.json`. Cinco clases, **13/13 aprobadas**, 0 fallos y 0 omitidas: `BuyerTrackingScreenTest` 5/5, `Migration3To4Test` 2/2, `Migration4To5Test` 2/2, `SyncWorkersTest` 2/2 (sin emuladores Firebase) y `CommercialRepositoryEmulatorTest` 2/2 (con Auth/Firestore/Storage/Functions en `demo-chaski-hu15`). El AVD `Pixel_7` (imagen android-37.1 ps16k) no arranca y se conserva. Esto **no** sustituye a las pruebas conjuntas con el APK Rider ni a la validación CONECTADO en el teléfono, que siguen pendientes.
+- **HU25, lado Food guardado (04-12-2026):** núcleo y ciclo de vida (`d94903f`), reglas (`8d7c202`), Android (`7b1c461`), scripts (`caeb95d`) y adaptadores `GET/POST /integration/v1/orders/{id}/chat[/messages]` de `riderApi` (`3d55f37`) con sus pruebas (`2319abf`). Evidencia de la combinación `e34b0e9` + adaptador: Functions unitarias 273/273 y emulador local 127/127. El contrato HTTP es **propuesta de Food pendiente de acuerdo con Ángel** (forma de la respuesta del POST `{contractVersion, replayed, message}` frente a R1.4, 400/422 en consulta inválida, `CHAT_NOT_STARTED`, lectura del chat cerrado durante la retención, chat inexistente en pedido terminado → `CLOSED`); un cambio acordado irá en un commit posterior. `CHASKI_DELIVERY_CHAT` sigue desactivado y `system_config/delivery_chat` no se ha creado. Prueba conjunta con el APK Rider pendiente (requiere además que `foodBridge` reenvíe las rutas del chat).
+- **Qué está dónde:** lo **desplegado** sigue siendo `1944ef9` (30-11, §0, APK 1.2.0-e6); lo de E1 está **probado en LOCAL** y guardado en `ramaDante` hasta `2319abf`, sin push ni despliegue.
+- **Pendiente:** push y PR; despliegue E1 en orden; pruebas manuales CONECTADO en el teléfono con el APK nuevo; pruebas conjuntas con Rider ([API_CHASKI_RIDER §12](API_CHASKI_RIDER.md): casos 2–6, 8–17), que dependen de cambios de Rider (`foodBridge`, tracking, eventos de liberación, llegada y entrega fallida) y de la segunda cuenta de repartidor.
+- **Orden de despliegue cuando se autorice:** Functions (foodApi, riderApi, newOrderNotifier) → relleno `verifiedManagerAssignments` → `system_config/delivery_chat` → APK nuevo → reglas. Publicar las reglas antes rompe la gestión de locales del APK 1.2.0-e6 y bloquea a propietarios sin contador.
 
 ## 0.A Estado vigente — 29-11-2026 (previo al despliegue)
 > Esta sección es la **única fuente del estado actual**. La sección «Estado al 28-11-2026» y todo lo que aparece bajo «Antecedentes históricos» se conservan como evidencia y **no** describen el estado vigente cuando lo contradicen.
@@ -38,11 +49,11 @@ Verificado: compilación de Functions, 5 unitarias del asistente, 3 pruebas en F
 | HU26 | Reporte, seguimiento y gestión admin; evidencias opción B (PUT binario a foodApi, `ifGenerationMatch:0`, SHA-256 de servidor, `storage.rules` deny-all) | Emulador y JVM | **No desplegado**; `CHASKI_INCIDENT_EVIDENCE` desactivado por defecto | Pendiente | Riesgo: foto de 5 MB no cabe en 15 s con 1–3 Mbps; foodApi `maxInstances 1` |
 | HU27 | Valoraciones y puntuaciones reales en descubrimiento | JVM y emulador | No desplegado | Pendiente | Prueba manual |
 | HU28 | **3 dashboards** (ventas, operación, productos) vía `view=` | `dashboardPolicy.test`, emulador | **No desplegado** (Cloud tiene 1) | Pendiente | Validar las 3 vistas en Cloud |
-| HU30–HU31 | Room v5 (`pending_ratings`), WorkManager con 5 workers, offline/reconexión | JVM; androidTest compilado sin ejecutar | APK no generado | Pendiente | Ejecutar `Migration*Test`/`SyncWorkersTest` en AVD; prueba manual offline |
+| HU30–HU31 | Room v5 (`pending_ratings`), WorkManager con 5 workers, offline/reconexión | JVM; instrumentadas `Migration3To4Test`, `Migration4To5Test` y `SyncWorkersTest` **6/6** (04-12, `e34b0e9`, AVD `ChaskiFood_QA`, LOCAL) | Desplegado en el APK 1.2.0-e6 | Pendiente | Prueba manual offline/reconexión en dispositivo |
 | HU34 | N3 (pausa/resume, «Actualizando permisos», `ViewModelStore` conservado, trazas `ChaskiAccess`), administración con correo verificado (`email_verified` en foodApi y reglas; DEC-HU34-28, antes mal rotulada «CA34-10») | JVM y emulador | No desplegado | Pendiente | Medir latencias (GUIA §2.2.1); prueba manual de checkout al volver |
 | CA34-10 | **Parcial.** Conflicto propietario+responsable detectado y bloqueado sin precedencia (409 `AUTHORIZATION_CONFLICT` → `AccessResolution.Conflict`, solo historial personal); prevención al aprobar/asignar/vincular | JVM y emulador (ver DECISIONES, cierre 29-11) | No desplegado | — | **Brecha:** protocolo de resolución por cerrar (sin operación administrativa; hoy solo `REVOKE` del otro propietario) |
 | HU29, HU32, HU33 | No iniciadas en este repositorio (Rodrigo; IA/micrófono) | — | — | — | Bloque G |
-| CE07 | WorkManager: 5 workers | JVM; androidTest sin ejecutar | — | — | Ejecución en dispositivo |
+| CE07 | WorkManager: 5 workers | JVM; `SyncWorkersTest` 2/2 en AVD (04-12, `e34b0e9`) | — | — | Observación en dispositivo físico |
 | CE08 | Room v5 con migraciones no destructivas 1→5 | JVM; prueba de migración sin ejecutar | — | — | Ejecutar prueba de migración |
 | CE09 | Cumple en código: 3 dashboards | Emulador | No desplegado | Pendiente | Validación en Cloud |
 | CE06 | **Cumplido en implementación** (confirmación docente; la validación CONECTADO sigue pendiente). Corrutinas + Retrofit `suspend` hacia foodApi (`DeliveryQuoteApi`, `AccessFactsApi`, `DeliveryChatApi`, `IncidentsApi`, `OrderApi`, `BuyerOrdersApi`, `StoreOrdersApi`, `DashboardApi`…); API externa HeiGIT consumida desde el backend. **Confirmación docente (29-11):** Retrofit consumiendo nuestro backend es válido | JVM (repositorios HTTP) y emulador | Parte en Cloud; cambios del bloque no desplegados | Validación CONECTADO pendiente del despliegue acumulado | Humo en CONECTADO (DESPLIEGUE_ACUMULADO §7) |
@@ -68,7 +79,7 @@ Verificado: compilación de Functions, 5 unitarias del asistente, 3 pruebas en F
 | HU14–HU20 | Implementado | JVM y emulador | Cloud | Validado (CONECTADO) | Caso «Otro» de HU19 |
 | HU21 | Flujo principal implementado y **validado E2E con Rider** (piloto 22/23-11) | Excepciones automatizadas (PIN, bloqueo, desbloqueo) | Cloud | Excepciones manuales con Rider **pendientes** | Prueba integral conjunta |
 | HU22 | Implementado; **piloto E2E exitoso**; GENERAL activo | Emulador (eventos, cobro, conciliación) | Cloud | Liberación, entrega fallida, discrepancia y tracking con Rider **pendientes** | Prueba integral; RID-01…08 |
-| HU23 | **Implementación independiente completa**, commit `827b83d`: pantalla `order_tracking/{orderId}`, mapa con 3 marcadores y precisión en metros, polling único, estados de negocio y pago | Functions 190/190, emulador 229/229, JVM 684/684; androidTest compilado (no ejecutado) | **Desplegado** (`foodapi-00021-gif`) | Validación visual en APK, GPS real de Rider, instrumentadas | Prueba integral con Rider |
+| HU23 | **Implementación independiente completa**, commit `827b83d`: pantalla `order_tracking/{orderId}`, mapa con 3 marcadores y precisión en metros, polling único, estados de negocio y pago | Functions 190/190, emulador 229/229, JVM 684/684 (28-11); `BuyerTrackingScreenTest` **5/5** en AVD (04-12, `e34b0e9`) | **Desplegado** (`foodapi-00021-gif`) | Validación visual en APK, GPS real de Rider | Prueba integral con Rider |
 | HU24 | `RIDER_ARRIVED`, commit `bc0fafe` | Emulador y JVM | **Desplegado** (`newordernotifier-00004-nar`, `riderapi-00009-seb`) | Avisos reales en el dispositivo | Prueba integral con Rider |
 | HU25–HU27 | No iniciadas (la maqueta `OrderRatingScreen` se conserva para HU27) | — | — | — | Bloque B |
 | HU28 | 1 dashboard con 3 gráficos (MPAndroidChart) | `dashboardPolicy.test`, emulador | Cloud | Pendiente | 2 dashboards más (bloque C, CE09) |
@@ -79,7 +90,7 @@ Verificado: compilación de Functions, 5 unitarias del asistente, 3 pruebas en F
 
 **Deuda técnica vigente:**
 - La prueba intermitente `orderHttp` «parallel identical HTTP submissions» no se reprodujo en la última suite (229/229); ahora registra el estado y código de cada respuesta si vuelve a fallar.
-- Prueba instrumentada sin ejecutar: el AVD `Pixel_7` no arranca.
+- Prueba instrumentada: ejecutada el 04-12 en `ChaskiFood_QA` (ver §0.B); el AVD `Pixel_7` sigue sin arrancar.
 
 **Política de APK (28-11):** no se genera un APK por historia; solo cuando el responsable lo pida (ver DECISIONES).
 
@@ -232,7 +243,7 @@ Se corrigió también el doble de prueba de `StoreOrdersScreenTest`, que carecí
 - `FIREBASE_MODE=CONECTADO`, proyecto `chaski-food-9adba`, foodApi `https://foodapi-u65lcqarqa-tl.a.run.app/api/v1/`, sin host de emulador ni `demo-chaski-hu15`, sin JSON, claves ni secretos dentro;
 - firmado con la clave **debug** de esta máquina: un APK anterior firmado en otro equipo obliga a desinstalarlo primero.
 
-**G5 (preparado, no ejecutado):** procedimiento en [PREPARACION_E6 §11](PREPARACION_E6.md).
+**G5 (histórico):** superado por el despliegue del 22-11 y el piloto; los procedimientos vigentes están en [API_CHASKI_RIDER §10](API_CHASKI_RIDER.md).
 
 **Rider [APROBADO]:** la coordinación con Ángel se pospone hasta que Food esté listo (después de G5 y de la verificación); su confirmación sigue siendo obligatoria antes del piloto. |
 | E6 / G2 índice y preparación de G3/G4/G6 (16-11) | **G2 [CLOUD], completada:**
@@ -253,7 +264,7 @@ Se corrigió también el doble de prueba de `StoreOrdersScreenTest`, que carecí
 - **[APROBADO] Versión E6:** `versionCode=2`, `versionName="1.1.0-e6"` (antes 1 / "1.0"), verificada con `aapt` en el APK LOCAL. El artefacto definitivo de G4 debe generarse desde el commit aprobado y publicado, identificado por versión, commit y SHA-256;
 - el APK nuevo tolera el foodApi publicado.
 
-**G6 (preparado):** resumen operativo en CAMBIOS_CONTRATO_RIDER_E6 §4, no enviado.
+**G6 (histórico):** superado en la práctica por el piloto; confirmaciones pendientes en [API_CHASKI_RIDER §12](API_CHASKI_RIDER.md).
 
 **Bloqueos de activación [PENDIENTE G7]:** cuenta personal con `run.invoker` en riderApi; `run.invoker` de proyecto para la cuenta de cómputo por defecto; propietarios con `roles/owner`. |
 | E6 / G0–G1 entorno y auditoría Cloud de solo lectura (15-11) | **G0 [LOCAL]:** Node 22.23.5 portable (SHA-256 verificado), usado solo por sesión; `npm ci` con Node 22 (re2 nativo); Functions 184/184, emulador acotado 27/27. Aviso: `@firebase/database*` (dependencia de firebase-admin 14.5) declara Node ≥24.12; la instalación en Cloud Build **queda por verificar en G5**.
@@ -275,7 +286,7 @@ Se corrigió también el doble de prueba de `StoreOrdersScreenTest`, que carecí
 
 **Nueva prueba:** `riderEndToEnd.emulator.ts`, cobro exacto y discrepancia con conciliación, todo por HTTP desde el aviso de pedido listo hasta el comprador y el panel. La creación del pedido y el backend de Rider están **simulados**; **no** hay integración real con Rider.
 
-**Documentos:** [PREPARACION_E6](PREPARACION_E6.md) (checklist, rollback, IAM, índices, GO/NO-GO, revisión de seguridad), [CAMBIOS_CONTRATO_RIDER_E6](CAMBIOS_CONTRATO_RIDER_E6.md) y [PRUEBAS_E6](PRUEBAS_E6.md).
+**Documentos:** los procedimientos de E6 (reversión, pausa operativa, entrega fallida con dinero) y los casos conjuntos se consolidaron en [API_CHASKI_RIDER §5a, §10 y §12](API_CHASKI_RIDER.md) el 04-12-2026; los documentos E6 originales están archivados fuera del repositorio.
 
 **Cloud:** nada verificado ni desplegado. |
 | E5.4b conciliación en Android (15-11, LOCAL, sin commit) | **Diseños Pencil HU22 / Conc 01–14 aprobados**, incluida la variante inicial 04a. **Admin:** Cuenta → Administración Chaski → «Revisiones de cobro» (ruta `admin_collection_reviews`, solo administrador). Listado con revisiones abiertas y excedentes, vacío, carga, error y aviso si `truncated`. Formulario sin preselección, importes en céntimos (`Long`, sin `Float`/`Double`), evidencia de 5–300 caracteres. Confirmación calculada desde el formulario. Resultados completo, incompleto, con excedente y devuelto. Registro de devolución por el excedente completo. **Idempotencia:** un `operationId` por acción, que se reutiliza al reintentar tras un resultado desconocido; no hay doble envío; al salir de un resultado incierto se recarga la lista antes de permitir otra acción. **Comprador:** «Pago incompleto · saldo pendiente» y «Excedente de S/X pendiente de devolución / devuelto», a partir de `paymentReview` y `paymentExcess`. **Contrato:** el de E5.4a, sin cambios en el backend. **Pruebas:** JVM **680/680** (+21); `assembleDebug` LOCAL correcto; androidTest **solo compilado, no ejecutado**. **Pendiente E6:** pruebas instrumentadas y manuales en dispositivo con Food y Rider conectados. **No desplegado.** |
@@ -344,6 +355,6 @@ Fuente única de pendientes. Cada elemento indica por qué se postergó, dónde 
 
 ## 6. HU28 en desarrollo local (08-11-2026)
 
-Rama aislada `feat/hu28-dashboard`: backend autenticado y filtrado por negocio/local, tres indicadores calculados desde `food_orders`, filtros de 7/30/90 días y local, pantalla Compose con MPAndroidChart 4.0.1. Los índices de Firestore están declarados localmente. Definiciones y contrato: [HU28_DASHBOARD](HU28_DASHBOARD.md).
+Rama aislada `feat/hu28-dashboard`: backend autenticado y filtrado por negocio/local, tres indicadores calculados desde `food_orders`, filtros de 7/30/90 días y local, pantalla Compose con MPAndroidChart 4.0.1. Los índices de Firestore están declarados localmente. Definiciones y contrato: [ARCHITECTURE](ARCHITECTURE.md) (HU28).
 
 Verificado: Functions compila y supera 153 pruebas unitarias; una prueba HTTP en Auth/Firestore Emulator cubre propietario, responsable, aislamiento de local, cliente, admin y autenticación; Android genera APK Debug LOCAL y supera 616 pruebas JVM. Pendientes: revisión visual en dispositivo, publicación de índices y `foodApi`, y prueba CONECTADO tras autorización. Ningún cambio de HU28 se desplegó ni se mezcló con la rama local de HU24.

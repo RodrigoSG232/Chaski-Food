@@ -11,6 +11,9 @@ import { getFirestore } from "firebase-admin/firestore";
  * Invariant after both settle: a SUSPENDED business has no ACTIVE store. The query inside the transaction only locks the
  * documents it returns, so the only protection against a "phantom" insert is the rules read of the business document.
  * Requires auth + firestore emulators only (foodApi runs in-process through connectedHttp).
+ * F8: client store creation is now denied by firestore.rules (`allow create: if false`; stores are created only by
+ * foodApi), so this file no longer exercises the race: it is kept as a regression check that every concurrent client
+ * create is 403 and the invariant holds. The real creation/suspension concurrency lives in storeLifecycle.emulator.ts.
  */
 process.env.FIRESTORE_EMULATOR_HOST = "127.0.0.1:8089";
 process.env.FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9099";
@@ -46,7 +49,7 @@ before(async () => { admin = await account(true); });
 after(async () => { await db.terminate(); await deleteApp(app); });
 
 test("store creation racing the suspension never leaves an ACTIVE store under a SUSPENDED business", async () => {
-  const violations: string[] = []; let created = 0, denied = 0;
+  const violations: string[] = []; const created = 0; let denied = 0;
   for (let round = 0; round < ROUNDS; round++) {
     const owner = await account(false);
     await db.doc(`business_requests/${owner.uid}`).set({ ownerUid: owner.uid, status: "APPROVED", businessName: "Ficticio", ruc: "20123456789" });
@@ -57,7 +60,7 @@ test("store creation racing the suspension never leaves an ACTIVE store under a 
     const creates = Array.from({ length: 4 }, (_, i) => clientCreateStore(owner.token, `${owner.uid}-race${i}`, owner.uid));
     const [result, ...statuses] = await Promise.all([suspension, ...creates]);
     assert.equal(result.status, 200, JSON.stringify(result.body));
-    for (const status of statuses) { if (status === 200) created++; else { assert.equal(status, 403); denied++; } }
+    for (const status of statuses) { assert.equal(status, 403, "F8: client store creation is always denied"); denied++; }
     assert.equal((await db.doc(`business_requests/${owner.uid}`).get()).get("status"), "SUSPENDED");
     const active = (await db.collection("stores").where("businessId", "==", owner.uid).where("status", "==", "ACTIVE").get()).docs;
     if (active.length) violations.push(`${round}:${active.map(s => s.id.slice(-5)).join(",")}`);

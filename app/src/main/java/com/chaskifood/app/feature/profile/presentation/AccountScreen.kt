@@ -86,6 +86,7 @@ fun AccountScreen(
     onOpenAdminPickupIncidents: () -> Unit = {},
     onOpenAdminCollectionReviews: () -> Unit = {},
     onOpenAdminOrderIncidents: () -> Unit = {},
+    onOpenAdminAccessConflicts: () -> Unit = {},
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: ProfileViewModel = hiltViewModel(),
@@ -115,6 +116,7 @@ fun AccountScreen(
             viewModel.signOut { protected -> ProfileViewModel.warnIfUnprotected(context, protected); onSignOut() } } } },
         modifier, onRecoverPurchase, onOpenMyPurchases, onOpenAdminPickupIncidents, onOpenAdminCollectionReviews,
         onOpenAdminOrderIncidents = onOpenAdminOrderIncidents, bottomContentPadding = bottomContentPadding,
+        onOpenAdminAccessConflicts = onOpenAdminAccessConflicts,
         verification = verification, onResendVerification = verificationModel::resend, onConfirmVerified = verificationModel::confirmVerified)
 }
 
@@ -134,6 +136,7 @@ internal fun AccountContent(
     onOpenAdminPickupIncidents: () -> Unit = {},
     onOpenAdminCollectionReviews: () -> Unit = {},
     onOpenAdminOrderIncidents: () -> Unit = {},
+    onOpenAdminAccessConflicts: () -> Unit = {},
     verification: com.chaskifood.app.feature.auth.presentation.EmailVerificationUiState? = null,
     onResendVerification: () -> Unit = {},
     onConfirmVerified: () -> Unit = {},
@@ -264,6 +267,15 @@ internal fun AccountContent(
                 subtitle = "Revisar, resolver o desestimar reportes con evidencias",
                 titleColor = ChaskiAdminAccent,
                 onClick = onOpenAdminOrderIncidents,
+            )
+
+            // F6 (DEC-HU34-11): conflictos de roles; requiere además correo verificado (lo exige también el backend).
+            if (currentUser?.emailVerified == true) AccountMenuItem(
+                icon = Icons.Filled.GppMaybe,
+                title = "Conflictos de roles",
+                subtitle = "Propietarios que también son responsables",
+                titleColor = ChaskiAdminAccent,
+                onClick = onOpenAdminAccessConflicts,
             )
         }
 

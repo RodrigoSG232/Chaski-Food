@@ -10,6 +10,8 @@ import com.chaskifood.app.feature.cart.data.CartSessionSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import org.junit.After
@@ -84,5 +86,45 @@ class AssistantViewModelTest {
         vm.send("Locales abiertos"); runCurrent()
         assertEquals("work", requests.last().addressId); assertTrue(requests.last().history.isEmpty())
         assertEquals("Locales de la nueva dirección", vm.state.value.messages.last().text)
+    }
+    @Test fun `new conversation clears messages draft errors and retry while preserving the selected address`() = runTest {
+        val requests = mutableListOf<AssistantRequest>()
+        val repo = object : AssistantRepository {
+            override suspend fun send(request: AssistantRequest): AssistantAnswer {
+                requests += request
+                if (requests.size == 2) throw AssistantUnavailable("Sin conexión", retryable = true)
+                return AssistantAnswer("Una sugerencia", listOf(AssistantOffer("store", "product", "Local", "Plato", 2000)), true)
+            }
+        }
+        val vm = AssistantViewModel(repo, Sessions(), Addresses()).also { models.put("vm", it) }
+        runCurrent(); vm.send("Pollo"); runCurrent(); vm.send("Otra opción"); runCurrent()
+        val address = vm.state.value.selectedAddress
+        assertTrue(vm.state.value.canRetry)
+        vm.input("Borrador"); vm.newConversation(); vm.retry(); runCurrent()
+        assertTrue(vm.state.value.messages.isEmpty()); assertEquals("", vm.state.value.input)
+        assertNull(vm.state.value.error); assertFalse(vm.state.value.canRetry); assertFalse(vm.state.value.sending)
+        assertEquals(address, vm.state.value.selectedAddress); assertFalse(vm.state.value.loadingAddress)
+        assertEquals(2, requests.size)
+        vm.send("Locales abiertos"); runCurrent()
+        assertTrue(requests.last().history.isEmpty()); assertNotEquals(requests[1].requestId, requests.last().requestId)
+        assertEquals("home", requests.last().addressId)
+    }
+    @Test fun `a late response from a cleared conversation cannot overwrite the new conversation`() = runTest {
+        val first = CompletableDeferred<AssistantAnswer>()
+        val requests = mutableListOf<AssistantRequest>()
+        val repo = object : AssistantRepository {
+            override suspend fun send(request: AssistantRequest): AssistantAnswer {
+                requests += request
+                return if (requests.size == 1) withContext(NonCancellable) { first.await() }
+                    else AssistantAnswer("Respuesta nueva", emptyList(), true)
+            }
+        }
+        val vm = AssistantViewModel(repo, Sessions(), Addresses()).also { models.put("vm", it) }
+        runCurrent(); vm.send("Consulta anterior"); runCurrent()
+        vm.newConversation(); vm.send("Consulta nueva"); runCurrent()
+        first.complete(AssistantAnswer("Respuesta anterior", emptyList(), true)); runCurrent()
+        assertEquals(listOf("Consulta nueva", "Respuesta nueva"), vm.state.value.messages.map { it.text })
+        assertFalse(vm.state.value.sending); assertNull(vm.state.value.error)
+        assertTrue(requests.last().history.isEmpty())
     }
 }

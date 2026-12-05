@@ -84,10 +84,45 @@ export const MAX_EVIDENCE_BYTES = 5 * 1024 * 1024;
 export const EVIDENCE_CONTENT_TYPE = "image/jpeg";
 
 /**
- * Effective switch (CHASKI_INCIDENT_EVIDENCE). Absent or any other value = DISABLED: creating permits and uploading
- * answer 403 EVIDENCE_DISABLED; reports WITHOUT photos keep working. Enabled only with the exact value "ENABLED".
+ * Effective switch (F3). CHASKI_INCIDENT_EVIDENCE = DISABLED (default) | ALLOWLIST | ENABLED.
+ * - DISABLED (absent, empty or ANY other value): permits, uploads and reports WITH photos answer 403 EVIDENCE_DISABLED;
+ *   reports WITHOUT photos keep working.
+ * - ALLOWLIST: restricted validation inside the real project. Only a uid listed in CHASKI_INCIDENT_EVIDENCE_ALLOWLIST
+ *   (comma separated, synthetic accounts only) AND only on an order whose business is marked synthetic (see
+ *   syntheticBusiness) can obtain permits, upload, link photos or report with photos. Everybody else sees DISABLED.
+ *   Fail-closed: an empty list, an invalid uid or more than MAX_ALLOWLIST entries turn the whole mode into DISABLED.
+ * - ENABLED: every authorized actor (the order/permit/assignment/role checks always apply).
+ * The configuration lives in the function's environment (not in Firestore): no client can read or write it, it costs no
+ * extra read per request, and reverting is a redeploy/update of one variable.
  */
-export function incidentEvidenceEnabled(value: string | undefined): boolean { return value === "ENABLED"; }
+export type IncidentEvidenceMode = "DISABLED" | "ALLOWLIST" | "ENABLED";
+export type IncidentEvidenceConfig = Readonly<{ mode: IncidentEvidenceMode; allowlist: ReadonlySet<string> }>;
+export const MAX_ALLOWLIST = 20;
+export const EVIDENCE_DISABLED_CONFIG: IncidentEvidenceConfig = Object.freeze({ mode: "DISABLED", allowlist: new Set<string>() });
+export const EVIDENCE_ENABLED_CONFIG: IncidentEvidenceConfig = Object.freeze({ mode: "ENABLED", allowlist: new Set<string>() });
+const FIREBASE_UID = /^[A-Za-z0-9_-]{1,128}$/;
+
+export function parseIncidentEvidenceConfig(mode: string | undefined, allowlist: string | undefined): IncidentEvidenceConfig {
+  if (mode === "ENABLED") return EVIDENCE_ENABLED_CONFIG;
+  if (mode !== "ALLOWLIST") return EVIDENCE_DISABLED_CONFIG;
+  const uids = (allowlist ?? "").split(",").map(u => u.trim()).filter(u => u.length > 0);
+  if (uids.length === 0 || uids.length > MAX_ALLOWLIST || uids.some(u => !FIREBASE_UID.test(u))) return EVIDENCE_DISABLED_CONFIG;
+  return Object.freeze({ mode: "ALLOWLIST", allowlist: new Set(uids) });
+}
+
+/** Can this uid use photos at all? (ALLOWLIST still requires a synthetic business, checked against the order.) */
+export function evidenceAllowedForUid(config: IncidentEvidenceConfig, uid: string): boolean {
+  return config.mode === "ENABLED" || (config.mode === "ALLOWLIST" && config.allowlist.has(uid));
+}
+
+/**
+ * Synthetic business marker, using EXISTING fields of business_requests/{businessId} written only by the Admin SDK
+ * (rules: create false; admin updates limited to status/review keys): labScenario == true (lab seed) or the marketplace
+ * seed namespace. A real business never carries them.
+ */
+export function syntheticBusiness(business: Record<string, any> | undefined): boolean {
+  return !!business && (business.labScenario === true || business.seedNamespace === "marketplace-demo");
+}
 
 /** Path parameters of a server upload: a v4 permit id and one of the three slots. Anything else is a 400. */
 export function parseUploadTarget(permitId: string, slot: string): { permitId: string; slot: string } {

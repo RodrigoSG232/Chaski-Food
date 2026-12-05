@@ -6,7 +6,13 @@ import kotlinx.coroutines.flow.Flow
 interface StoreRepository {
     fun getStoresByBusiness(businessId: String): Flow<ApiResult<List<BusinessStore>>>
     suspend fun createStore(store: BusinessStore): ApiResult<BusinessStore>
+    /**
+     * Guarda los datos descriptivos y, si cambió, el estado ACTIVE/INACTIVE. Si los datos se guardaron pero el estado no,
+     * devuelve Failure con causa [StoreStatusNotApplied] (resultado parcial, no error general).
+     */
     suspend fun updateStore(store: BusinessStore): ApiResult<BusinessStore>
+    /** F8: solo el cambio ACTIVE/INACTIVE por foodApi; un fallo lleva causa [StoreStatusNotApplied]. */
+    suspend fun setStoreStatus(storeId: String, status: StoreStatus): ApiResult<Unit>
     fun getManagersByBusiness(businessId: String): Flow<ApiResult<List<StoreManager>>>
     suspend fun assignManager(manager: StoreManager): ApiResult<StoreManager>
     suspend fun revokeManager(businessId: String, email: String): ApiResult<Unit>

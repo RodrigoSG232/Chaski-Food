@@ -38,7 +38,9 @@ async function chat(name: string, status: "OPEN" | "CLOSED") {
   return chatId;
 }
 
-before(async () => { buyer = await account(); other = await account(); });
+const CONTROL = "system_config/delivery_chat";
+before(async () => { buyer = await account(); other = await account();
+  await db.doc(CONTROL).set({ enabled: true, schemaVersion: 1, updatedAt: Timestamp.now() }); });
 after(async () => { await db.terminate(); await deleteApp(app); });
 
 test("HU25: chat OPEN: el comprador lee chat y mensajes; otra cuenta no", async () => {
@@ -62,5 +64,27 @@ test("HU25: el cierre posterior corta la lectura de mensajes y nadie escribe dir
   const r = await fetch(`http://127.0.0.1:8089/v1/${root.slice(0, -1)}:commit`, { method: "POST",
     headers: { Authorization: `Bearer ${buyer.token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ writes: [{ update: { name: `${root}delivery_chats/${id}/messages/forged`, fields: { text: { stringValue: "x" } } } }] }) });
+  assert.equal(r.status, 403);
+});
+
+test("F7: la lectura de mensajes exige además system_config/delivery_chat.enabled == true (ausente o inválido → 403)", async () => {
+  const id = await chat("control", "OPEN"), m = `delivery_chats/${id}/messages/m1`;
+  try {
+    const states: Record<string, unknown> = {};
+    await db.doc(CONTROL).delete(); states.missing = await read(buyer, m);
+    await db.doc(CONTROL).set({ enabled: false, schemaVersion: 1, updatedAt: Timestamp.now() }); states.disabled = await read(buyer, m);
+    states.disabledList = await listMessages(buyer, id);
+    await db.doc(CONTROL).set({ enabled: "true", schemaVersion: 1, updatedAt: Timestamp.now() }); states.invalid = await read(buyer, m);
+    states.chatDoc = await read(buyer, `delivery_chats/${id}`);
+    await db.doc(CONTROL).set({ enabled: true, schemaVersion: 1, updatedAt: Timestamp.now() }); states.enabled = await read(buyer, m);
+    states.controlRead = await read(buyer, CONTROL);
+    assert.deepEqual(states, { missing: 403, disabled: 403, disabledList: 403, invalid: 403, chatDoc: 200, enabled: 200, controlRead: 403 });
+  } finally { await db.doc(CONTROL).set({ enabled: true, schemaVersion: 1, updatedAt: Timestamp.now() }); }
+});
+
+test("F7: ningún cliente escribe el documento de control", async () => {
+  const r = await fetch(`http://127.0.0.1:8089/v1/${root}${CONTROL}?updateMask.fieldPaths=enabled`, { method: "PATCH",
+    headers: { Authorization: `Bearer ${buyer.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ fields: { enabled: { booleanValue: true } } }) });
   assert.equal(r.status, 403);
 });

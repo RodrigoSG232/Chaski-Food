@@ -65,11 +65,14 @@ class CommercialRepositoryEmulatorTest {
         val auth = FirebaseAuth.getInstance(app).apply { useEmulator(host, 9099) }
         val db = FirebaseFirestore.getInstance(app).apply { useEmulator(host, 8089); firestoreSettings = FirebaseFirestoreSettings.Builder().setPersistenceEnabled(false).build() }
         val attempts = PreferenceCommercialAttemptStore(context, json)
-        val gateway = CommercialOperations(Retrofit.Builder().baseUrl("http://$host:5001/$project/southamerica-west1/foodApi/api/v1/")
-            .client(OkHttpClient()).addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build().create(CommercialApi::class.java), FirebaseCommercialSessionSource(auth), attempts, json)
+        val retrofit = Retrofit.Builder().baseUrl("http://$host:5001/$project/southamerica-west1/foodApi/api/v1/")
+            .client(OkHttpClient()).addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build()
+        val gateway = CommercialOperations(retrofit.create(CommercialApi::class.java), FirebaseCommercialSessionSource(auth), attempts, json)
+        // F8: la creación y el estado de locales pasan por foodApi.
+        val lifecycle = StoreLifecycleOperations(retrofit.create(com.chaskifood.app.feature.business.data.remote.StoreLifecycleApi::class.java), FirebaseCommercialSessionSource(auth), json)
         val access = FirebaseAccessControl(auth, db)
         val businesses = FirebaseBusinessRepository(db, access, gateway)
-        val stores = FirebaseStoreRepository(db, FirebaseStorage.getInstance(app), access, gateway)
+        val stores = FirebaseStoreRepository(db, FirebaseStorage.getInstance(app), access, gateway, lifecycle)
         try {
             val adminEmail = "$prefix-admin@example.test"; val ownerEmail = "$prefix-owner@example.test"; val managerEmail = "$prefix-manager@example.test"
             account(adminEmail, true); val uid = account(ownerEmail); account(managerEmail)

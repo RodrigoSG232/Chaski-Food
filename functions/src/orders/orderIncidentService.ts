@@ -7,7 +7,7 @@ import { buyerOrderId } from "./buyerOrdersPolicy";
 import { OrderHttpError } from "./orderRequest";
 import { requireFoodAdmin } from "./adminAccess";
 import { createHash } from "node:crypto";
-import { evidencePermitPath, parseUploadTarget, validateEvidenceBytes, permitQuotaError, permitUsable, PERMIT_SLOTS, PERMIT_TTL_MILLIS, projectPermit }
+import { EVIDENCE_DISABLED_CONFIG, evidenceAllowedForUid, IncidentEvidenceConfig, syntheticBusiness, evidencePermitPath, parseUploadTarget, validateEvidenceBytes, permitQuotaError, permitUsable, PERMIT_SLOTS, PERMIT_TTL_MILLIS, projectPermit }
   from "./incidentUploadPolicy";
 import { activeKey, ACTIVE_INCIDENT_STATUSES, AdminIncidentCommand, allowedIncidentTypes, IncidentRequest,
   incidentPayloadHash, incidentWindowOpen, nextIncidentStatus, projectIncident, ReporterRole } from "./orderIncidentPolicy";
@@ -35,7 +35,9 @@ type Reporter = Readonly<{ role: "BUYER" | "STORE"; uid: string; storeId?: strin
 export class OrderIncidentService {
   private readonly access: CommercialAccessService;
   constructor(private readonly db: Firestore, auth: Auth, private readonly evidence: EvidenceVerifier,
-    private readonly now: () => number = Date.now, private readonly writer: EvidenceWriter | null = null) {
+    private readonly now: () => number = Date.now, private readonly writer: EvidenceWriter | null = null,
+    /** F3 switch; fail-closed default (photos disabled) so a caller that forgets it never enables evidence. */
+    private readonly evidenceConfig: IncidentEvidenceConfig = EVIDENCE_DISABLED_CONFIG) {
     this.access = new CommercialAccessService(db, auth);
   }
 
@@ -57,6 +59,23 @@ export class OrderIncidentService {
   }
 
   /**
+   * F3: may THIS reporter use photos on THIS (already authorized) order? DISABLED -> no; ENABLED -> yes; ALLOWLIST -> the
+   * uid is listed AND the order's business is synthetic. Read inside the caller's transaction (no extra round trip).
+   * It never replaces the order/permit/assignment checks: it only narrows them.
+   */
+  private async evidenceUsable(tx: Transaction, reporter: Reporter, order: Record<string, any>): Promise<boolean> {
+    if (!evidenceAllowedForUid(this.evidenceConfig, reporter.uid)) return false;
+    if (this.evidenceConfig.mode === "ENABLED") return true;
+    if (typeof order.businessId !== "string" || !validId(order.businessId)) return false;
+    return syntheticBusiness((await tx.get(this.db.doc(`business_requests/${order.businessId}`))).data());
+  }
+
+  private async requireEvidenceUsable(tx: Transaction, reporter: Reporter, order: Record<string, any>) {
+    // Same code as the global switch: an excluded uid learns nothing about the allowlist.
+    if (!(await this.evidenceUsable(tx, reporter, order))) throw new OrderHttpError("EVIDENCE_DISABLED", 403);
+  }
+
+  /**
    * Same-operation replay, or null. A different actor or content for the same operationId is a conflict. Shared by the
    * pre-check and the write transaction so both apply exactly the same idempotency rule.
    */
@@ -75,17 +94,19 @@ export class OrderIncidentService {
 
   async report(reporter: Reporter, actor: CommercialIdentity | null, rawOrderId: string, request: IncidentRequest) {
     const hash = incidentPayloadHash(request);
+    const withPhotos = request.evidenceSlots.length > 0 || !!request.evidencePermitId;
     const orderId = buyerOrderId(rawOrderId);
     if (!orderId) throw new OrderHttpError("ORDER_NOT_FOUND", 404);
     // 1) Cheap read-only pre-check BEFORE any Storage download: identity, CURRENT access to the order (a revoked
     //    responsable or another buyer stops here), idempotent replay and the permit. Nothing is written.
     const replayed = await this.db.runTransaction(async tx => {
-      const { ref } = await this.authorizedOrder(tx, reporter, actor, orderId);
+      const { ref, order } = await this.authorizedOrder(tx, reporter, actor, orderId);
       const incidentRef = ref.collection("incidents").doc(request.operationId);
       const permitRef = request.evidencePermitId ? this.db.doc(`incident_upload_permits/${request.evidencePermitId}`) : null;
       const [existingSnap, permitSnap] = await Promise.all([tx.get(incidentRef), permitRef ? tx.get(permitRef) : Promise.resolve(null)]);
       const again = this.replay(existingSnap.data(), incidentRef.id, reporter, hash);
       if (again) return again; // already created: the evidence was verified then, Storage is not touched again
+      if (withPhotos) await this.requireEvidenceUsable(tx, reporter, order); // before any Storage access
       if (permitRef) this.requireOwnUsablePermit(permitSnap?.data(), reporter, orderId);
       return null;
     }, { readOnly: true });
@@ -107,6 +128,7 @@ export class OrderIncidentService {
         permitRef ? tx.get(permitRef) : Promise.resolve(null)]);
       const again = this.replay(existingSnap.data(), incidentRef.id, reporter, hash);
       if (again) return again;
+      if (withPhotos) await this.requireEvidenceUsable(tx, reporter, order); // switch or allowlist changed meanwhile
       if (permitRef) this.requireOwnUsablePermit(permitSnap?.data(), reporter, orderId);
       if (evidence.length) {
         // A photo already linked to another report of this reporter is never reused for a new one.
@@ -143,6 +165,7 @@ export class OrderIncidentService {
   async createPermit(reporter: Reporter, actor: CommercialIdentity | null, rawOrderId: string, permitId: string) {
     return this.db.runTransaction(async tx => {
       const { orderId, order, assignmentId } = await this.authorizedOrder(tx, reporter, actor, rawOrderId);
+      await this.requireEvidenceUsable(tx, reporter, order); // also for a retry of an existing permit
       const ref = this.db.doc(`incident_upload_permits/${permitId}`);
       const [existingSnap, ownSnap] = await Promise.all([tx.get(ref),
         tx.get(this.db.collection("incident_upload_permits").where("uid", "==", reporter.uid).where("orderId", "==", orderId))]);
@@ -173,7 +196,8 @@ export class OrderIncidentService {
    */
   private async requireUploadAllowed(reporter: Reporter, actor: CommercialIdentity | null, orderId: string, permitId: string) {
     await this.db.runTransaction(async tx => {
-      const { assignmentId } = await this.authorizedOrder(tx, reporter, actor, orderId);
+      const { assignmentId, order } = await this.authorizedOrder(tx, reporter, actor, orderId);
+      await this.requireEvidenceUsable(tx, reporter, order); // before AND after the write: a disable mid-upload is honored
       const permit = (await tx.get(this.db.doc(`incident_upload_permits/${permitId}`))).data();
       this.requireOwnUsablePermit(permit, reporter, orderId);
       if (reporter.role === "STORE" && permit!.assignmentId !== assignmentId) throw new OrderHttpError("UPLOAD_PERMIT_EXPIRED", 409);
@@ -231,12 +255,17 @@ export class OrderIncidentService {
     return read(item.path, item.generation); // pinned generation: a replaced object is never served
   }
 
-  /** Reporter's own incidents of that order (a responsable sees the store's, never the buyer's description). */
+  /**
+   * Reporter's own incidents of that order (a responsable sees the store's, never the buyer's description), plus
+   * evidenceEnabled: the EFFECTIVE permission of this reporter on this order (F3), so Android shows the photo option only
+   * when a permit would actually be granted.
+   */
   async list(reporter: Reporter, actor: CommercialIdentity | null, rawOrderId: string) {
     return this.db.runTransaction(async tx => {
-      const { ref } = await this.authorizedOrder(tx, reporter, actor, rawOrderId);
+      const { ref, order } = await this.authorizedOrder(tx, reporter, actor, rawOrderId);
       const docs = (await tx.get(ref.collection("incidents").where("reporterRole", "==", reporter.role).limit(50))).docs;
-      return { contractVersion: 1, incidents: docs.map(d => projectIncident(d.id, d.data()))
+      const evidenceEnabled = await this.evidenceUsable(tx, reporter, order);
+      return { contractVersion: 1, evidenceEnabled, incidents: docs.map(d => projectIncident(d.id, d.data()))
         .sort((a, b) => (b.createdAtEpochMillis ?? 0) - (a.createdAtEpochMillis ?? 0)) };
     }, { readOnly: true });
   }

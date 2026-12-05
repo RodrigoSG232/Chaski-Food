@@ -104,6 +104,7 @@ class OperationTestStores : StoreRepository {
     }
     override suspend fun createStore(store: BusinessStore): ApiResult<BusinessStore> = error("unused")
     override suspend fun updateStore(store: BusinessStore): ApiResult<BusinessStore> = error("unused")
+    override suspend fun setStoreStatus(storeId: String, status: StoreStatus): ApiResult<Unit> = error("unused")
     override fun getManagersByBusiness(businessId: String): Flow<ApiResult<List<StoreManager>>> = error("unused")
     override suspend fun revokeManager(businessId: String, email: String): ApiResult<Unit> = error("unused")
     override suspend fun revokeManagerUrgently(businessId: String, email: String, reason: String): ApiResult<Int> = error("unused")

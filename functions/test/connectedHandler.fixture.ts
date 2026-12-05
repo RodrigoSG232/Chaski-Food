@@ -4,8 +4,11 @@ import { App } from "firebase-admin/app";
 import { createFoodApiHandler } from "../src/foodApiHandler";
 import { resolveRuntimeEnvironment } from "../src/runtimeEnvironment";
 import { RiderActivation } from "../src/integration/riderActivation";
+import { EVIDENCE_DISABLED_CONFIG, EVIDENCE_ENABLED_CONFIG, IncidentEvidenceConfig } from "../src/orders/incidentUploadPolicy";
 
-export function connectedHttp(app: App, riderActivation?: RiderActivation, deliveryChat = false, incidentEvidence = false) {
+export function connectedHttp(app: App, riderActivation?: RiderActivation, deliveryChat = false,
+  incidentEvidence: boolean | IncidentEvidenceConfig = false) {
+  const evidenceConfig = typeof incidentEvidence === "boolean" ? (incidentEvidence ? EVIDENCE_ENABLED_CONFIG : EVIDENCE_DISABLED_CONFIG) : incidentEvidence;
   assert.equal(app.options.projectId, "demo-chaski-hu15");
   assert.equal(process.env.FIRESTORE_EMULATOR_HOST, "127.0.0.1:8089");
   assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, "127.0.0.1:9099");
@@ -15,7 +18,7 @@ export function connectedHttp(app: App, riderActivation?: RiderActivation, deliv
     routeReader: () => { throw new Error("REAL_ROUTE_FORBIDDEN_IN_CONNECTED_TEST"); },
     ...(riderActivation ? { riderActivation: () => riderActivation } : {}),
     deliveryChat: () => deliveryChat,
-    incidentEvidence: () => incidentEvidence,
+    incidentEvidence: () => evidenceConfig,
   });
   return async (token: string | undefined, route: string, body?: unknown, method?: string) => {
     const url = new URL(`http://localhost/api/v1${route}`);

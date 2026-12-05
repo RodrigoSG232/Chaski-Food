@@ -3,15 +3,15 @@
 Chaski Food **provee** la API de integración `riderApi`; el **backend** de Chaski Rider la **consume**. La app Android Rider nunca llama a esta API ni accede a Firestore de Food.
 
 **Referencia completa del contrato VIGENTE.**
-- **Última actualización:** 28-11-2026 (estado vigente; el contrato `/integration/v1` no cambió desde el 16-11).
-- **Resumen de cambios y checklist de integración:** [CAMBIOS_CONTRATO_RIDER_E6](CAMBIOS_CONTRATO_RIDER_E6.md).
+- **Última actualización:** 04-12-2026. Lo desplegado de `/integration/v1` no cambió desde el 16-11; la §13 (chat HU25) es una **propuesta de Food** guardada en `ramaDante`, sin desplegar y pendiente de conformidad de Rider.
+- **Pendientes de confirmar por Rider y pruebas conjuntas:** §12.
 - **Decisiones de Food:** [DECISIONES § Integración con Chaski Rider](DECISIONES.md#integración-con-chaski-rider-hu21-bhu22-15-11-2026).
 
 ## Estado actual
 | | Valor |
 |---|---|
-| Revisión desplegada de riderApi | **`riderapi-00009-seb`** (28-11-2026; contrato sin cambios: solo emite el aviso interno `RIDER_ARRIVED` al comprador ante `ARRIVED_AT_CUSTOMER`); runtime `nodejs22`; `southamerica-west1` |
-| Revisión desplegada de foodApi | `foodapi-00021-gif` (28-11-2026) |
+| Revisión desplegada de riderApi | **`riderapi-00010-kej`** (30-11-2026, código `1944ef9`; contrato sin cambios); runtime `nodejs22`; `southamerica-west1` |
+| Revisión desplegada de foodApi | `foodapi-00022-cez` (30-11-2026, código `1944ef9`) |
 | Integración (`CHASKI_RIDER_ACTIVATION`) | **`general`** en las dos Functions desde el 27-11-2026 (antes: DISABLED → `pilot:burger-este`) |
 | Comprobado | Piloto E2E en `burger-este` (22/23-11): 5 eventos, PIN al primer intento, cobro CASH igual al total. Pruebas automatizadas LOCAL en verde |
 | **Pendiente** | Pruebas conjuntas de los casos excepcionales y del tracking (Food no ha recibido ningún `PUT …/tracking`) |
@@ -179,6 +179,12 @@ POST /integration/v1/rider-events
   "collectionReview": { "status": "OPEN", "expectedMinor": 3150, "declaredMinor": 3000, "method": "YAPE", "currency": "PEN" } }
 ```
 
+## 5a. Entrega fallida con dinero — procedimiento manual [ACORDADO para la primera entrega]
+- El contrato no cambia: `COMPLETED_UNSUCCESSFULLY` con `collection` distinto de `null` → **422**. No existe un registro administrativo integrado de este caso.
+- Rider lo reporta en el momento al responsable de Food por el canal acordado (**por confirmar**), con datos mínimos: id corto del pedido, fecha y hora, método (efectivo, Yape, Plin), importe, motivo y quién tiene el dinero. Sin teléfonos, cuentas ni capturas con datos personales.
+- La devolución o regularización se hace fuera de la aplicación y se anota en el registro del piloto. En Chaski, Rider envía `COMPLETED_UNSUCCESSFULLY` con `collection: null`.
+- Prohibido: editar `food_orders` a mano, marcar `PAID`, abrir una revisión ficticia o usar la conciliación de la §5b para este caso.
+
 ## 5b. Conciliación administrativa de un cobro discrepante
 La hace un **administrador de Food** desde foodApi; Rider no la invoca. A Rider le llega como cambio **aditivo** en el detalle.
 - **La declaración original de Rider nunca se modifica.** `collectionStatus` conserva su valor histórico (`DISCREPANCY`).
@@ -260,7 +266,8 @@ Todas las claves son **obligatorias y exactas**: una clave de más, aunque valga
 ```
 
 - El tracking empieza después del recojo y termina al completar.
-- El comprador lo ve por foodApi, sin PIN, teléfono, placa ni ID del repartidor ([HU23_SEGUIMIENTO](HU23_SEGUIMIENTO.md)).
+- El comprador lo ve por foodApi, sin PIN, teléfono, placa ni ID del repartidor. Solo se muestra la muestra de la asignación vigente; una muestra de una asignación anterior no bloquea la secuencia de la nueva (HU23, `d20666d`).
+- **Valores provisionales, a revisar con Rider:** la app del comprador consulta cada 10 s, marca la ubicación como no actualizada tras 120 s sin muestras y entonces oculta la ETA; Food no calcula ni inventa una ETA para pedidos reales. Pendiente de Rider: enviar muestras (Food no ha recibido ninguna) y acordar la frecuencia y la semántica de `estimatedArrivalAt`.
 
 ## 8. Ciclo del código de recojo (foodApi; no lo usa Rider)
 Se documenta para que Rider entienda el ciclo.
@@ -308,6 +315,9 @@ Se documenta para que Rider entienda el ciclo.
   - el detalle, los eventos y el tracking responden 404 **salvo** que el pedido ya haya iniciado el flujo Rider (las entregas en curso pueden terminarse y conciliarse aunque se reduzca el ámbito);
   - una asignación nueva → `409 ORDER_NOT_READY`.
 - **Reducir el piloto ≠ apagado de emergencia.** No existe todavía un mecanismo independiente que corte las entregas en curso.
+  - **Pausa operativa (existe):** dejar `CHASKI_RIDER_ACTIVATION` vacía (DISABLED). Es la primera respuesta ante cualquier incidencia que no sea de seguridad; las entregas iniciadas pueden cerrarse y conciliarse.
+  - **Suspensión de emergencia [PENDIENTE, decisión de seguridad]:** procedimiento recomendado B1, retirar el `run.invoker` de la cuenta Rider (corta todo riderApi; foodApi sigue). La alternativa B2 (variable `CHASKI_RIDER_EMERGENCY_STOP` con 503 `RIDER_API_SUSPENDED` retryable) solo se implementa si se aprueba. Rider debe confirmar que su cola duradera resiste horas de 503 o 403 y reenvía los mismos `eventId`.
+  - **Volver a una revisión anterior:** solo con autorización y tras evaluarlo; ninguna revisión anterior es segura por defecto (`riderapi-00001-xeg` reintroduce la exposición del PIN). Se prefiere corregir hacia adelante.
 - **Versión:** se mantiene `/integration/v1`. Rider confirmó que retirar `customer.id` y `pickupCode` del listado es compatible con su adaptador.
 - **Orden de activación:**
   1. ✔ Food desplegó el contrato nuevo con DISABLED;
@@ -325,18 +335,60 @@ Se documenta para que Rider entienda el ciclo.
 | 22-11-2026 | `riderapi-00006-vex` | Mismo código; `pilot:burger-este` (piloto) |
 | 27-11-2026 | `riderapi-00007-fud` | Mismo código; `general` |
 | 28-11-2026 | **`riderapi-00008-vuy`** | Retirada del prepago simulado (ningún pedido afectado). Contrato `/integration/v1` sin cambios |
-| 28-11-2026 | **`riderapi-00009-seb`** | HU24: aviso `RIDER_ARRIVED` al comprador (interno de Food). Contrato sin cambios. **Vigente** |
+| 28-11-2026 | `riderapi-00009-seb` | HU24: aviso `RIDER_ARRIVED` al comprador (interno de Food). Contrato sin cambios |
+| 30-11-2026 | **`riderapi-00010-kej`** | Despliegue acumulado `1944ef9`. Contrato sin cambios. **Vigente** |
+| — (local) | `ramaDante` `3d55f37` | §13 chat del repartidor HU25: **propuesta**, sin desplegar, interruptor `CHASKI_DELIVERY_CHAT` desactivado |
 
 Los procedimientos internos de despliegue y de IAM de Food no forman parte de este contrato.
 
-## 12. Pruebas conjuntas
-- **G6 (con DISABLED):** checklist en [CAMBIOS_CONTRATO_RIDER_E6 §5](CAMBIOS_CONTRATO_RIDER_E6.md).
-- **G8 (con piloto) [PRUEBA CONJUNTA]:**
-  1. contra entrega completa con desconexión real y repetición del evento final;
-  2. doble aceptación → `409 ASSIGNMENT_CONFLICT`;
-  3. liberación antes del recojo: la asignación anterior ya no puede verificar, recoger ni enviar tracking;
-  4. bloqueo y desbloqueo;
-  5. discrepancia y conciliación.
+## 12. Confirmaciones pendientes y pruebas conjuntas
+**G6 (autenticación con DISABLED):** superada en la práctica; Rider desplegó su versión compatible y el piloto `burger-este` (22/23-11) validó el flujo principal: 5 eventos, PIN al primer intento y cobro CASH igual al total.
 
-  Detalle en [PRUEBAS_E6](PRUEBAS_E6.md).
-- **Paginación con más de 50 pedidos:** demostrada en LOCAL (emulador).
+**Pendiente de confirmar por Rider:**
+1. Paginación hasta `nextCursor: null`, tolerando páginas vacías, sin interpretar el cursor y reenviando `limit` y `cursor`.
+2. Envío del tracking (§7) y criterio de `estimatedArrivalAt`.
+3. Eventos `ARRIVED_AT_CUSTOMER` (separado de la finalización), `COMPLETED_UNSUCCESSFULLY` y `ASSIGNMENT_RELEASED`.
+4. Espera ante `PICKUP_NOT_VERIFIED` y `PICKUP_LOCKED`; consulta del detalle tras el desbloqueo.
+5. Tolerancia de la §5b y procedimiento de devolución de excedentes; canal del procedimiento §5a.
+6. Cola duradera ante horas de 503 o 403.
+7. Conformidad o contrapropuesta de la §13 (chat).
+8. Una segunda cuenta de repartidor para la reasignación (la primera ya está disponible).
+
+**Casos conjuntos [PRUEBA CONJUNTA]** (datos ficticios; evidencia: capturas sin datos personales, id corto, hora y estado observado en solo lectura):
+
+| # | Caso | Resultado esperado | Estado |
+|---|---|---|---|
+| 1 | Cobro exacto | `COMPLETED`, `PAID`; comprador «Pago registrado contra entrega» | **OK** (piloto 22/23-11) |
+| 2 | Discrepancia | Pago `PENDING`, revisión `OPEN`; Rider ve `DISCREPANCY` | Pendiente |
+| 3 | Conciliación completa | `PAID`; Rider ve `RESOLVED/FULLY_COLLECTED` | Pendiente |
+| 4 | Conciliación incompleta | Sigue `PENDING`; «Pago incompleto · saldo pendiente» | Pendiente |
+| 5 | Excedente | `PAID`; excedente pendiente de devolución, no suma ventas | Pendiente |
+| 6 | Registro de devolución | Rider ve `REFUNDED` | Pendiente |
+| 7 | PIN correcto | `VERIFIED`; Rider marca el recojo | **OK** (piloto) |
+| 8 | Cinco PIN incorrectos | `PICKUP_LOCKED`; fuera del listado | Pendiente |
+| 9 | Desbloqueo | PIN nuevo solo en Rider; ciclo 2 | Pendiente |
+| 10 | Liberación y reasignación | Verificación anterior invalidada; versión 2 (requiere segunda cuenta) | Pendiente |
+| 11 | Entrega fallida | «Entrega no exitosa», sin cobro; con dinero → 422 y §5a | Pendiente (requiere `COMPLETED_UNSUCCESSFULLY` en Rider) |
+| 12 | Red interrumpida | Reintento con la misma operación, sin duplicados | Pendiente |
+| 13 | Idempotencia del evento final | Mismo resultado, un solo cobro | Pendiente |
+| 14 | Reducción del ámbito con entrega en curso | La entrega termina y se concilia; sin ofertas nuevas | Pendiente |
+| 15 | Tracking y ETA en el mapa del comprador | Posición de la asignación vigente; ETA solo si Rider la envía | Pendiente (0 `PUT` recibidos) |
+| 17 | Doble aceptación | La segunda recibe `409 ASSIGNMENT_CONFLICT` | Pendiente |
+| 16 | Chat comprador–repartidor (§13) | Mensajes en ambos sentidos; cierre al terminar | Pendiente de acuerdo y de `foodBridge` |
+
+**Criterios:** ningún PIN visible fuera del repartidor asignado; ningún `PAID` por importe incompleto; las ventas coinciden con los subtotales `PAID`. Se suspende la prueba (DISABLED) ante PIN expuesto, llamador inesperado, `PAID` incorrecto, cobro duplicado, pérdida de datos o 503 persistentes.
+
+**Demostrado en LOCAL:** paginación con más de 50 pedidos (emulador).
+
+## 13. Chat del repartidor (HU25) [PROPUESTA de Food, pendiente de conformidad de Rider]
+Guardado en `ramaDante` (`3d55f37`, pruebas `2319abf`), **no desplegado**. Sin la variable `CHASKI_DELIVERY_CHAT` y el documento `system_config/delivery_chat` habilitado, el chat responde como desactivado. Mientras no haya acuerdo, cualquier punto puede cambiar en un commit posterior.
+
+- **Leer:** `GET /integration/v1/orders/{orderId}/chat?assignmentId=&assignmentVersion=&riderId=&afterSequence=&limit=` (`limit` 1–50, por defecto 50). Responde `200 {contractVersion:1, chatId, status, closedReason, messages[], nextAfterSequence, hasMore}` con `status`:
+  - `OPEN`: página de mensajes desde `afterSequence`;
+  - `NOT_STARTED`: aún no hay conversación;
+  - `CLOSED`: sin mensajes (tampoco durante la retención de 15 días); si el pedido terminó y nunca hubo chat, `chatId:null`;
+  - `UNAVAILABLE`: chat desactivado.
+- **Enviar:** `POST /integration/v1/orders/{orderId}/chat/messages` con exactamente `{schemaVersion:1, assignmentId, assignmentVersion, riderId, clientMessageId, text}` (texto hasta 500 caracteres; máximo 500 mensajes por chat). Responde `200 {contractVersion, replayed, message}`; repetir el mismo `clientMessageId` devuelve el mismo mensaje con `replayed:true`.
+- **Errores:** consulta inválida `400`, cuerpo inválido `422`, `404 ORDER_NOT_FOUND`, `409 ASSIGNMENT_STALE` (sin revelar la asignación nueva), `409 CHAT_NOT_STARTED` (retryable), `409 CHAT_CLOSED`, `409 IDEMPOTENCY_CONFLICT`, `429 CHAT_LIMIT_REACHED`, `503 CHAT_UNAVAILABLE`.
+- **Orden de comprobación:** pedido, asignación y repartidor vigentes (antes de leer ninguna conversación), interruptores y estado del chat.
+- **Por acordar con Rider:** respuesta del POST (`{contractVersion, replayed, message}` frente a `{messageId, sequence, createdAt}` de su R1.4), 400 o 422 para la consulta inválida, existencia de `CHAT_NOT_STARTED`, lectura del chat cerrado durante la retención y chat inexistente en un pedido terminado. Requiere además que `foodBridge` de Rider reenvíe estas rutas y sus parámetros.

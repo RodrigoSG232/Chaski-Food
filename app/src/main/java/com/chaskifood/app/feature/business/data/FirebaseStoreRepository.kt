@@ -2,6 +2,8 @@ package com.chaskifood.app.feature.business.data
 
 import com.chaskifood.app.core.firebase.FirebaseErrorMessages
 import com.chaskifood.app.feature.business.data.remote.CommercialMutation
+import com.chaskifood.app.feature.business.data.remote.NewStoreDto
+import com.chaskifood.app.feature.business.data.remote.OperatingHoursDto
 import com.chaskifood.app.core.common.ApiResult
 import com.chaskifood.app.core.firebase.FirebaseAccessControl
 import com.chaskifood.app.feature.business.domain.validOperatingHours
@@ -15,6 +17,7 @@ import com.chaskifood.app.feature.business.domain.StoreContinuityRequired
 import com.chaskifood.app.feature.business.domain.RevocationResultUncertain
 import com.chaskifood.app.feature.business.domain.StoreRepository
 import com.chaskifood.app.feature.business.domain.StoreStatus
+import com.chaskifood.app.feature.business.domain.StoreStatusNotApplied
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -39,6 +42,7 @@ class FirebaseStoreRepository @Inject constructor(
     private val storage: FirebaseStorage,
     private val access: FirebaseAccessControl,
     private val commercial: CommercialOperations,
+    private val lifecycle: StoreLifecycleOperations,
 ) : StoreRepository {
 
     private val storesRef by lazy { firestore.collection("stores") }
@@ -68,48 +72,25 @@ class FirebaseStoreRepository @Inject constructor(
         awaitClose { listener.remove() }
     }
 
+    /** F8: el id y la imagen se preparan en el cliente; el documento lo crea foodApi en transacción con el negocio. */
     override suspend fun createStore(store: BusinessStore): ApiResult<BusinessStore> {
         return try {
             access.requireBusinessOwner(store.businessId)
-            val docRef = storesRef.document()
-            val storeId = docRef.id
+            val storeId = store.id.ifBlank { storesRef.document().id } // id local, sin escritura
             val imageUrl = uploadStoreImage(store.imageUrl, store.businessId, storeId)
             val newStore = store.copy(id = storeId, imageUrl = imageUrl)
-
-            val hoursData = newStore.operatingHours.map { h ->
-                mapOf(
-                    "dayOfWeek" to h.dayOfWeek.name,
-                    "openTime" to h.openTime,
-                    "closeTime" to h.closeTime,
-                    "enabled" to h.enabled,
-                )
-            }
-
-            val data = mapOf(
-                "businessId" to newStore.businessId,
-                "name" to newStore.name,
-                "imageUrl" to (newStore.imageUrl ?: ""),
-                "address" to newStore.address,
-                "latitude" to newStore.latitude,
-                "longitude" to newStore.longitude,
-                "deliveryRadiusKm" to newStore.deliveryRadiusKm,
-                "phone" to newStore.phone,
-                "status" to newStore.status.name,
-                "operationalStatus" to newStore.operationalStatus.name,
-                "pauseReason" to (newStore.pauseReason ?: ""),
-                "operatingHours" to hoursData,
-                "createdAt" to newStore.createdAt,
-            )
-
-            docRef.set(data).await()
+            lifecycle.create(newStore.businessId, storeId, newStore.toNewStoreDto())
             ApiResult.Success(newStore)
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (e: StoreLifecycleFailure) {
+            ApiResult.Failure(e.message.orEmpty(), e)
         } catch (e: Exception) {
             ApiResult.Failure(FirebaseErrorMessages.userMessage(e, "Error al registrar el local."), e)
         }
     }
 
+    /** Datos descriptivos directos (reglas); el cambio ACTIVE/INACTIVE va por foodApi (F8). */
     override suspend fun updateStore(store: BusinessStore): ApiResult<BusinessStore> {
         return try {
             if (store.id.isBlank()) {
@@ -128,20 +109,30 @@ class FirebaseStoreRepository @Inject constructor(
                 "latitude" to store.latitude,
                 "longitude" to store.longitude,
                 "phone" to store.phone,
-                "status" to if (existing.getString("status") == "SUSPENDED") "SUSPENDED" else store.status.name,
             )
 
             storesRef.document(store.id).update(data).await()
             if (imageUrl != oldImageUrl && oldImageUrl.startsWith("https://")) {
                 runCatching { storage.getReferenceFromUrl(oldImageUrl).delete().await() }
             }
+            val previous = existing.getString("status")
+            if (previous != "SUSPENDED" && previous != store.status.name && store.status != StoreStatus.SUSPENDED) {
+                // Los datos ya están guardados: un fallo aquí es un resultado parcial, no un error general.
+                val status = setStoreStatus(store.id, store.status)
+                if (status is ApiResult.Failure) return status
+            }
             ApiResult.Success(store.copy(imageUrl = imageUrl))
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (e: StoreLifecycleFailure) {
+            ApiResult.Failure(e.message.orEmpty(), e)
         } catch (e: Exception) {
             ApiResult.Failure(FirebaseErrorMessages.userMessage(e, "Error al actualizar la información del local."), e)
         }
     }
+
+    override suspend fun setStoreStatus(storeId: String, status: StoreStatus): ApiResult<Unit> =
+        storeStatusOutcome(storeId, status) { lifecycle.setStatus(storeId, status.name) }
 
     override fun getManagersByBusiness(businessId: String): Flow<ApiResult<List<StoreManager>>> = callbackFlow {
         if (businessId.isBlank()) {
@@ -231,13 +222,23 @@ class FirebaseStoreRepository @Inject constructor(
 
     /** Maps the transport-level failure to domain errors the presentation layer can act on. */
     private fun revocationFailure(error: Exception, fallback: String): ApiResult.Failure {
-        val message = error.message ?: fallback
+        val message = userFacingMessage(error, fallback)
         val domain = when {
             error is CommercialFailure && error.code == "STORE_ORDERS_NEED_MANAGER" -> StoreContinuityRequired(message)
             error is CommercialFailure && error.uncertain -> RevocationResultUncertain(message)
             else -> error
         }
         return ApiResult.Failure(message, domain)
+    }
+
+    /**
+     * Las excepciones de dominio ([CommercialFailure] y los `check`/`require` con mensaje propio, p. ej. de [FirebaseAccessControl]) ya traen un mensaje
+     * en español pensado para la persona; los errores del SDK de Firebase se traducen con [FirebaseErrorMessages].
+     */
+    private fun userFacingMessage(error: Exception, fallback: String): String = when (error) {
+        is CommercialFailure, is StoreLifecycleFailure, is IllegalStateException, is IllegalArgumentException ->
+            error.message?.takeUnless { it.isBlank() || it == "Failed requirement." || it == "Check failed." } ?: fallback
+        else -> FirebaseErrorMessages.userMessage(error, fallback)
     }
 
     override fun getStoresForManager(managerEmailOrUid: String): Flow<ApiResult<List<BusinessStore>>> = callbackFlow {
@@ -270,7 +271,7 @@ class FirebaseStoreRepository @Inject constructor(
         run {
             try { commercial.ensureBinding(user.uid) }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { trySend(ApiResult.Failure(error.message ?: "No se pudo comprobar la vinculación.", error)); close(); return@callbackFlow }
+            catch (error: Exception) { trySend(ApiResult.Failure(userFacingMessage(error, "No se pudo comprobar la vinculación."), error)); close(); return@callbackFlow }
         }
         val storeListeners = mutableListOf<ListenerRegistration>()
         var generation = 0
@@ -412,39 +413,52 @@ class FirebaseStoreRepository @Inject constructor(
         return reference.downloadUrl.await().toString()
     }
 
+    /** F8: SUSPENDED/ACTIVE administrativo con auditoría, ejecutado por foodApi (reactivar exige negocio APPROVED). */
     override suspend fun setAdministrativeStatus(storeId: String, status: StoreStatus, reason: String?): ApiResult<Unit> {
         return try {
-            val admin = access.requireAdmin()
+            access.requireAdmin()
             require(status == StoreStatus.SUSPENDED || status == StoreStatus.ACTIVE)
             require(status != StoreStatus.SUSPENDED || !reason.isNullOrBlank()) { "Indica el motivo de suspensión." }
-            val reference = storesRef.document(storeId)
-            val audit = firestore.collection("audit_logs").document()
-            firestore.runTransaction { transaction ->
-                val existing = transaction.get(reference)
-                check(existing.exists()) { "El local ya no existe." }
-                val previous = existing.getString("status")
-                check(if (status == StoreStatus.ACTIVE) previous == "SUSPENDED" else previous in listOf("ACTIVE", "INACTIVE")) {
-                    "El estado del local cambió. Actualiza la lista."
-                }
-                check(access.requireUser().uid == admin.uid) { "La sesión cambió." }
-                transaction.update(reference, mapOf(
-                    "status" to status.name, "suspensionReason" to if (status == StoreStatus.SUSPENDED) reason?.trim() else null,
-                    "lastAuditId" to audit.id, "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
-                ))
-                transaction.set(audit, mapOf(
-                    "adminUid" to admin.uid, "adminEmail" to (admin.email ?: admin.uid),
-                    "action" to if (status == StoreStatus.SUSPENDED) "SUSPENDER_LOCAL" else "REACTIVAR_LOCAL",
-                    "targetStoreId" to storeId, "targetBusinessId" to existing.getString("businessId"),
-                    "targetBusinessName" to existing.getString("name"), "targetRuc" to "", "details" to reason?.trim(),
-                    "previousStatus" to previous, "newStatus" to status.name,
-                    "timestamp" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
-                ))
-            }.await()
+            lifecycle.setAdminStatus(storeId, status.name, reason?.trim()?.takeIf { it.isNotEmpty() })
             ApiResult.Success(Unit)
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) { ApiResult.Failure(error.message ?: "No se pudo actualizar el local.", error) }
+        catch (error: Exception) { ApiResult.Failure(userFacingMessage(error, "No se pudo actualizar el local."), error) }
+    }
+
+}
+
+/**
+ * Traduce el cambio de estado por foodApi a [ApiResult]: cualquier fallo lleva causa [StoreStatusNotApplied] para que la
+ * presentación distinga «datos guardados, estado no». SUSPENDED nunca se pide desde aquí (es administrativo).
+ */
+internal suspend fun storeStatusOutcome(
+    storeId: String,
+    status: StoreStatus,
+    request: suspend () -> Unit,
+): ApiResult<Unit> {
+    if (status == StoreStatus.SUSPENDED || storeId.isBlank()) {
+        val reason = "Solo un administrador puede suspender o reactivar un local suspendido."
+        return ApiResult.Failure(reason, StoreStatusNotApplied(storeId, status, reason, uncertain = false))
+    }
+    return try {
+        request()
+        ApiResult.Success(Unit)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: StoreLifecycleFailure) {
+        val reason = failure.message.orEmpty()
+        ApiResult.Failure(reason, StoreStatusNotApplied(storeId, status, reason, failure.uncertain))
+    } catch (other: Exception) {
+        val reason = storeLifecycleMessage("RESULT_UNCERTAIN", true)
+        ApiResult.Failure(reason, StoreStatusNotApplied(storeId, status, reason, uncertain = true))
     }
 }
+
+internal fun BusinessStore.toNewStoreDto() = NewStoreDto(
+    name = name, imageUrl = imageUrl.orEmpty(), address = address, latitude = latitude, longitude = longitude,
+    deliveryRadiusKm = deliveryRadiusKm, phone = phone, status = status.name,
+    operatingHours = operatingHours.map { OperatingHoursDto(it.dayOfWeek.name, it.openTime, it.closeTime, it.enabled) },
+)
 
 /**
  * Agrupa los locales asignados por negocio y los divide en bloques de 10 ids, de modo que cada

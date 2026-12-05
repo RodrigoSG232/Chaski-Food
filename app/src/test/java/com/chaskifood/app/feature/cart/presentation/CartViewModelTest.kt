@@ -477,6 +477,112 @@ class CartViewModelTest {
         model.stopImages(); runCurrent(); assertEquals(0, catalog.activeCollectors)
     }
 
+    @Test fun `deshacer recupera la cantidad eliminada una sola vez con el precio validado`() = runTest {
+        val previous = original.withItems(listOf(item(quantity = 3)))
+        repository.states.value = CartState.Ready(previous)
+        val empty = Cart("a")
+        repository.operation = { repository.states.value = CartState.Ready(empty); CartOperationResult.Updated(empty) }
+        val model = model(); runCurrent()
+        model.removeProduct("product"); runCurrent()
+        val undo = model.uiState.value.undoRemoval!!
+        assertTrue(model.uiState.value.isEmpty)
+        val gate = CompletableDeferred<CartOperationResult>()
+        repository.operation = { gate.await() }
+        model.undoRemoval(undo.id); model.undoRemoval(undo.id); runCurrent()
+        assertEquals(listOf("remove:product", "add:store:product:3"), repository.calls)
+        val restored = original.withItems(listOf(item(quantity = 3, price = 1200)))
+        repository.states.value = CartState.Ready(restored)
+        gate.complete(CartOperationResult.Updated(restored)); runCurrent()
+        assertEquals(restored, model.uiState.value.cart)
+        assertEquals(3600L, model.uiState.value.cart?.subtotalMinor)
+        assertNull(model.uiState.value.undoRemoval)
+        assertTrue(model.uiState.value.message!!.text.contains("recuperado"))
+    }
+
+    @Test fun `cambiar el carrito o la cuenta invalida deshacer sin nuevas escrituras`() = runTest {
+        val model = model(); runCurrent()
+        for (changed in listOf(CartState.Ready(Cart("a", listOf(item(storeId = "other-store")))),
+                CartState.SignedOut, CartState.Ready(Cart("b")))) {
+            repository.states.value = CartState.Ready(original); runCurrent()
+            repository.operation = {
+                repository.states.value = CartState.Ready(Cart("a"))
+                CartOperationResult.Updated(Cart("a"))
+            }
+            model.removeProduct("product"); runCurrent()
+            val id = model.uiState.value.undoRemoval!!.id
+            val calls = repository.calls.size
+            repository.states.value = changed; runCurrent()
+            model.undoRemoval(id); runCurrent()
+            assertNull(model.uiState.value.undoRemoval)
+            assertEquals(calls, repository.calls.size)
+        }
+    }
+
+    @Test fun `deshacer respeta el rechazo de disponibilidad y no restaura una oferta agotada`() = runTest {
+        val model = model(); runCurrent()
+        repository.operation = {
+            repository.states.value = CartState.Ready(Cart("a"))
+            CartOperationResult.Updated(Cart("a"))
+        }
+        model.removeProduct("product"); runCurrent()
+        val id = model.uiState.value.undoRemoval!!.id
+        repository.operation = { CartOperationResult.OfferRejected(AddToCartRejectionReason.OUT_OF_STOCK) }
+        model.undoRemoval(id); runCurrent()
+        assertTrue(model.uiState.value.isEmpty)
+        assertNull(model.uiState.value.undoRemoval)
+        assertTrue(model.uiState.value.message!!.text.contains("agotado"))
+    }
+
+    @Test fun `deshacer no reemplaza un local que cambio durante la validacion`() = runTest {
+        val model = model(); runCurrent()
+        repository.operation = {
+            repository.states.value = CartState.Ready(Cart("a"))
+            CartOperationResult.Updated(Cart("a"))
+        }
+        model.removeProduct("product"); runCurrent()
+        val id = model.uiState.value.undoRemoval!!.id
+        val other = Cart("a", listOf(item(storeId = "other-store")))
+        repository.operation = {
+            repository.states.value = CartState.Ready(other)
+            CartOperationResult.ConfirmationRequired("undo-conflict", other, item())
+        }
+        model.undoRemoval(id); runCurrent()
+        assertEquals(other, model.uiState.value.cart)
+        assertNull(model.uiState.value.confirmation)
+        assertEquals(listOf("undo-conflict"), repository.cancelledTokens)
+        assertTrue(model.uiState.value.message!!.text.contains("carrito cambió"))
+    }
+
+    @Test fun `el aviso tardio de agregar pertenece solo al intento que lo inicio`() = runTest {
+        val gate = CompletableDeferred<CartOperationResult>()
+        repository.operation = { gate.await() }
+        val model = model(); runCurrent()
+        model.addProduct("store", "product", feedbackKey = "detalle-a"); runCurrent()
+        gate.complete(CartOperationResult.Updated(original)); runCurrent()
+        val state = model.uiState.value
+        assertEquals(CartUiMessageKind.Success, state.feedbackFor("detalle-a")?.kind)
+        assertNull(state.feedbackFor(null))
+        assertNull(state.feedbackFor("detalle-b"))
+
+        repository.operation = { CartOperationResult.OfferNetworkError }
+        model.addProduct("store", "other-product", feedbackKey = "detalle-b"); runCurrent()
+        assertEquals(CartUiMessageKind.Error, model.uiState.value.feedbackFor("detalle-b")?.kind)
+        assertNull(model.uiState.value.feedbackFor("detalle-a"))
+    }
+
+    @Test fun `renovar y confirmar cambio de local conserva el origen del aviso`() = runTest {
+        val model = model(); runCurrent()
+        repository.answer = confirmation()
+        model.addProduct("other-store", "product", feedbackKey = "detalle-a"); runCurrent()
+        repository.answer = confirmation().copy(token = "token-2")
+        model.confirmStoreChange("token-1"); runCurrent()
+        assertEquals("token-2", model.uiState.value.confirmation?.token)
+        repository.answer = CartOperationResult.Updated(Cart("a", listOf(item(storeId = "other-store"))))
+        model.confirmStoreChange("token-2"); runCurrent()
+        assertEquals(CartUiMessageKind.Success, model.uiState.value.feedbackFor("detalle-a")?.kind)
+        assertNull(model.uiState.value.feedbackFor("detalle-b"))
+    }
+
     private fun model() = CartViewModel(repository, catalog).also { store.put("cart", it) }
 
     private fun confirmation() = CartOperationResult.ConfirmationRequired(
