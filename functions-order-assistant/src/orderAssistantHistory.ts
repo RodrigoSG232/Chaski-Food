@@ -42,7 +42,7 @@ export class FirestoreOrderAssistantHistoryStore {
       .orderBy("createdAt", "desc")
       .limit(HISTORY_LIMIT)
       .get();
-    return snapshot.docs.map(document => exchange(document.data())).reverse();
+    return snapshot.docs.map(document => parseStoredOrderAssistantExchange(document.data())).reverse();
   }
 
   async clear(uid: string, orderId: string): Promise<void> {
@@ -93,7 +93,7 @@ function exchanges(db: Firestore, uid: string, orderId: string) {
   return thread(db, uid, orderId).collection("order_assistant_exchanges");
 }
 
-function exchange(data: Record<string, unknown>): OrderAssistantExchange {
+export function parseStoredOrderAssistantExchange(data: Record<string, unknown>): OrderAssistantExchange {
   const createdAt = data.createdAt;
   if (data.schemaVersion !== 1 || typeof data.requestId !== "string" ||
       typeof data.question !== "string" || !data.question || data.question.length > 1_000 ||
