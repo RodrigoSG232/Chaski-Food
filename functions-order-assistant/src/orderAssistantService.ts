@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Firestore, Timestamp } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { OrderAssistantContext, OrderContextReader } from "./orderContext";
+import { persistExchange } from "./orderAssistantHistory";
 import { OrderAssistantReply, OrderAssistantRequest } from "./orderAssistantPolicy";
 import { OrderAssistantProvider } from "./vertexProvider";
 
@@ -49,10 +50,14 @@ export class FirestoreOrderAssistantRequestStore implements OrderAssistantReques
   }
 
   async complete(uid: string, request: OrderAssistantRequest, reply: OrderAssistantReply): Promise<void> {
-    await this.reference(uid, request.requestId).update({
-      status: "DONE",
-      reply,
-      updatedAt: Timestamp.fromMillis(this.now()),
+    const now = this.now();
+    await this.db.runTransaction(async transaction => {
+      transaction.update(this.reference(uid, request.requestId), {
+        status: "DONE",
+        reply,
+        updatedAt: Timestamp.fromMillis(now),
+      });
+      persistExchange(transaction, this.db, uid, request, reply, now);
     });
   }
 
