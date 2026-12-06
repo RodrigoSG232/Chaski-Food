@@ -17,7 +17,7 @@ object AccessNavigationPolicy {
         ChaskiDestinations.ADMIN_BUSINESS_SUPERVISION, ChaskiDestinations.ADMIN_AUDIT_LOG,
         ChaskiDestinations.ADMIN_PICKUP_INCIDENTS, ChaskiDestinations.ADMIN_COLLECTION_REVIEWS,
         ChaskiDestinations.ADMIN_ORDER_INCIDENTS)
-    private val personalRoutes = setOf(ChaskiDestinations.MAIN, ChaskiDestinations.PROFILE_INFO, ChaskiDestinations.ASSISTANT,
+    private val personalRoutes = setOf(ChaskiDestinations.MAIN, ChaskiDestinations.PROFILE_INFO,
         ChaskiDestinations.ADDRESS_BOOK,
         ChaskiDestinations.ADD_LOCATION, ChaskiDestinations.LOCATIONS)
     fun allows(resolution: AccessResolution?, route: String?, businessId: String? = null,
@@ -48,6 +48,8 @@ object AccessNavigationPolicy {
                 businessId != null && storeId != null && has(AccessCapability.READ_STORE_ORDERS)
             route == ChaskiDestinations.COMMERCIAL_DASHBOARD || route == ChaskiDestinations.DASHBOARD_ASSISTANT ->
                 businessId != null && has(AccessCapability.READ_BUSINESS_METRICS)
+            route == ChaskiDestinations.ASSISTANT ->
+                !access.identity.isAdmin && access.experience == CommercialExperience.CLIENT && has(AccessCapability.START_PURCHASE)
             route in purchaseRoutes -> has(AccessCapability.START_PURCHASE)
             route in adminRoutes -> access.identity.isAdmin
             // F6: misma excepción admin, además con correo verificado (igual que el backend).

@@ -14,11 +14,14 @@ class AccessNavigationPolicyTest {
             stores.map { AccessStore("business", it, AccessBusinessStatus.APPROVED, AccessStoreStatus.ACTIVE, AccessOperationalStatus.CLOSED) },
             AccessExclusivity.VERIFIED))
     private fun owner(status: AccessBusinessStatus = AccessBusinessStatus.APPROVED) = AccessOwnership("business", "buyer", status)
-    @Test fun `asistente permite sesiones resueltas de cualquier experiencia sin ampliar compras`() {
-        for (access in listOf(resolved(), resolved(owner()), resolved(owner(AccessBusinessStatus.SUSPENDED)),
-            resolved(stores = listOf("one"), manager = true), resolved(admin = true))) {
-            assertTrue(AccessNavigationPolicy.allows(access, ChaskiDestinations.ASSISTANT))
+    @Test fun `Sumac solo permite clientes y excluye administradores propietarios y responsables`() {
+        assertTrue(AccessNavigationPolicy.allows(resolved(), ChaskiDestinations.ASSISTANT))
+        for (access in listOf(resolved(owner()), resolved(owner(AccessBusinessStatus.SUSPENDED)),
+            resolved(stores = listOf("one"), manager = true), resolved(admin = true), resolved(owner(), admin = true))) {
+            assertFalse(AccessNavigationPolicy.allows(access, ChaskiDestinations.ASSISTANT))
         }
+        assertFalse(AccessNavigationPolicy.allows(null, ChaskiDestinations.ASSISTANT))
+        assertFalse(AccessNavigationPolicy.allows(AccessResolution.Loading(session), ChaskiDestinations.ASSISTANT))
         assertFalse(AccessNavigationPolicy.allows(AccessResolution.SignedOut, ChaskiDestinations.ASSISTANT))
         assertFalse(AccessNavigationPolicy.allows(resolved(owner()), ChaskiDestinations.CHECKOUT))
         assertFalse(AccessNavigationPolicy.allows(resolved(stores = listOf("one"), manager = true), ChaskiDestinations.CHECKOUT))

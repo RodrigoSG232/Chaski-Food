@@ -97,7 +97,7 @@ fun MainScreen(
     val experience = resolved?.experience ?: CommercialExperience.CLIENT
     val commercial = experience != CommercialExperience.CLIENT
     val showAssistant = currentEntry?.destination?.route == ChaskiTab.HOME.route &&
-        (access == null || access.allows(ChaskiDestinations.ASSISTANT)) && !WindowInsets.isImeVisible
+        access?.allows(ChaskiDestinations.ASSISTANT) == true && !WindowInsets.isImeVisible
     val assistantBottomPadding = if (showAssistant) 80.dp else 0.dp
     val localCount = resolved?.capabilities?.grants.orEmpty().filter { it.capability == AccessCapability.READ_STORE_ORDERS }
         .mapNotNull { it.scope as? AccessScope.Store }.distinct().size
