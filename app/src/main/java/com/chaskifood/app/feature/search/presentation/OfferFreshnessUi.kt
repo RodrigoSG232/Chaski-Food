@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,14 +35,13 @@ internal fun offerAgeLabel(fetchedAt: Long, now: Long = System.currentTimeMillis
 }
 
 /**
- * HU30 (IhJBP): marker shown on every screen that renders a snapshot. Prices, availability and schedules are
- * explicitly presented as those of the last update, and purchases wait for an online confirmation.
+ * HU30 (IhJBP): marks offline snapshots. Refreshing stays silent; purchases still wait for an online confirmation.
  */
 @Composable
 fun OfferFreshnessBanner(freshness: OfferFreshness, modifier: Modifier = Modifier) {
     val cached = freshness as? OfferFreshness.Cached ?: return
-    val title = if (cached.reconnecting) "Conexión recuperada · actualizando oferta…"
-        else "Sin conexión · actualizado ${offerAgeLabel(cached.fetchedAt)}"
+    if (cached.reconnecting) return
+    val title = "Sin conexión · actualizado ${offerAgeLabel(cached.fetchedAt)}"
     Row(
         modifier.fillMaxWidth().padding(horizontal = ChaskiDimens.ScreenPadding)
             .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(12.dp))
@@ -52,7 +50,7 @@ fun OfferFreshnessBanner(freshness: OfferFreshness, modifier: Modifier = Modifie
         horizontalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingSm),
         verticalAlignment = Alignment.Top,
     ) {
-        Icon(if (cached.reconnecting) Icons.Filled.Sync else Icons.Filled.CloudOff, contentDescription = null,
+        Icon(Icons.Filled.CloudOff, contentDescription = null,
             tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(20.dp))
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
