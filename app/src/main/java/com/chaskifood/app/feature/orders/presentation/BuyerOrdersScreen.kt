@@ -2,7 +2,7 @@ package com.chaskifood.app.feature.orders.presentation
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.tooling.preview.Preview
@@ -93,8 +94,15 @@ internal fun BuyerOrdersContent(
                     "Aquí verás tus pedidos entregados, cancelados o rechazados.")
                 // Sin datos aún (pestaña recién elegida): mismo aspecto que la carga, nunca «sin pedidos».
                 current.orders.isEmpty() -> OrdersLoading("Cargando tus pedidos…")
-                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomContentPadding)) {
-                    items(current.orders, key = { it.orderId }) { BuyerOrderRow(it, onClick = { onOpenOrder(it.orderId) }) }
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = ChaskiDimens.ScreenPadding, end = ChaskiDimens.ScreenPadding,
+                        top = ChaskiDimens.SpacingSm, bottom = bottomContentPadding + ChaskiDimens.SpacingLg,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd),
+                ) {
+                    items(current.orders, key = { it.orderId }) { BuyerOrderCard(it, onClick = { onOpenOrder(it.orderId) }) }
                     item("footer") { ListFooter(state.selected, current, onLoadMore, onRefresh) }
                 }
             }
@@ -132,26 +140,60 @@ internal fun BuyerOrderStatusChip(status: String, known: Boolean, outcome: Strin
 }
 
 @Composable
-private fun BuyerOrderRow(order: BuyerOrderSummary, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(ChaskiSurface).clickable(onClick = onClick)
-        .padding(ChaskiDimens.SpacingLg), verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingSm)) {
-        Text("Pedido #${shortOrderId(order.orderId)}", style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold, color = ChaskiTextPrimary)
-        BuyerOrderStatusChip(order.status, order.statusKnown, order.deliveryOutcome)
-        Text(order.storeName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = ChaskiTextSecondary)
-        Text("${formatOrderDateTime(order.createdAtEpochMillis)}  •  ${formatCartPrice(order.totalMinor)}",
-            style = MaterialTheme.typography.bodySmall, color = ChaskiTextTertiary)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(itemPreviewText(order), style = MaterialTheme.typography.bodyMedium, color = ChaskiTextPrimary, modifier = Modifier.weight(1f))
-            Icon(Icons.Filled.ChevronRight, contentDescription = "Ver detalle", tint = ChaskiTextTertiary)
+private fun BuyerOrderCard(order: BuyerOrderSummary, onClick: () -> Unit) {
+    OutlinedCard(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.outlinedCardColors(containerColor = ChaskiSurface),
+        border = BorderStroke(1.dp, ChaskiBorder),
+    ) {
+        Column(
+            modifier = Modifier.padding(ChaskiDimens.SpacingLg),
+            verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingXs)) {
+                Text(order.storeName, style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold, color = ChaskiTextPrimary,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd),
+                    verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingXs),
+                ) {
+                    Text("Pedido #${shortOrderId(order.orderId)}", style = MaterialTheme.typography.bodySmall,
+                        color = ChaskiTextTertiary)
+                    Text(formatOrderDateTime(order.createdAtEpochMillis), style = MaterialTheme.typography.bodySmall,
+                        color = ChaskiTextTertiary)
+                }
+            }
+            BuyerOrderStatusChip(order.status, order.statusKnown, order.deliveryOutcome)
+            Text(itemPreviewText(order), style = MaterialTheme.typography.bodyMedium, color = ChaskiTextSecondary,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            HorizontalDivider(color = ChaskiDivider)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingSm),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingXs)) {
+                    Text("Total del pedido", style = MaterialTheme.typography.bodySmall, color = ChaskiTextTertiary)
+                    Text(formatCartPrice(order.totalMinor), style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold, color = ChaskiPrice)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ver detalle", style = MaterialTheme.typography.labelLarge, color = ChaskiPrimary)
+                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = ChaskiPrimary,
+                        modifier = Modifier.size(20.dp))
+                }
+            }
         }
     }
-    HorizontalDivider(color = ChaskiBorder)
 }
 
 @Composable
 private fun ListFooter(phase: BuyerOrderPhase, current: BuyerOrdersPhaseState, onLoadMore: () -> Unit, onRefresh: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(ChaskiDimens.SpacingLg), horizontalAlignment = Alignment.CenterHorizontally,
+    Column(Modifier.fillMaxWidth().padding(vertical = ChaskiDimens.SpacingLg), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingSm)) {
         when {
             current.loadingMore -> LoadingRow("Cargando más pedidos…")
