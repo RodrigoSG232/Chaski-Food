@@ -146,6 +146,7 @@ fun MainScreen(
                     val offerSearchState by offerSearch.uiState.collectAsStateWithLifecycle()
                     HomeScreen(
                     discovery = offerSearchState,
+                    onRefreshDiscovery = offerSearch::retry,
                     onOpenSearch = { openTab(ChaskiTab.SEARCH) },
                     onOpenCategory = { id -> offerSearch.openCategory(id); openTab(ChaskiTab.SEARCH) },
                     onOpenFeatured = { offerSearch.openCategory(PROMOTIONS_CATEGORY_ID); openTab(ChaskiTab.SEARCH) },
