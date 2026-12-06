@@ -77,11 +77,10 @@ internal fun AssistantScreen(onBack: () -> Unit, onSearch: () -> Unit, onProduct
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.fromUser) Alignment.End else Alignment.Start) {
                         Surface(shape = RoundedCornerShape(16.dp), color = if (message.fromUser)
                             MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
-                            Column(Modifier.padding(12.dp)) {
-                                if (!message.fromUser) Text("Sumac",
-                                    style = MaterialTheme.typography.labelSmall)
-                                Text(message.text)
-                            }
+                            if (message.fromUser) Text(message.text, Modifier.padding(12.dp))
+                            else SumacMessageText(message.text,
+                                names = message.offers.map { it.productName } + message.offers.map { it.storeName } + message.stores.map { it.name },
+                                modifier = Modifier.padding(16.dp))
                         }
                         message.offers.forEach { offer ->
                             OutlinedCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
