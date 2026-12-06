@@ -51,13 +51,9 @@ internal fun DashboardAssistantScreen(onBack: () -> Unit, viewModel: DashboardAs
                 }
                 items(state.messages, key = { it.id }) { message ->
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.fromUser) Alignment.End else Alignment.Start) {
-                        Surface(shape = RoundedCornerShape(16.dp), color = if (message.fromUser) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainer) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (!message.fromUser) Text("Análisis comercial", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                Text(message.text)
-                            }
-                        }
+                        if (message.fromUser) Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                            Text(message.text, Modifier.padding(14.dp))
+                        } else DashboardAnalysisMessage(message.text)
                     }
                 }
                 if (state.sending) item(key = "sending") {
