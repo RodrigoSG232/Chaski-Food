@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -96,6 +97,13 @@ fun AccountScreen(
     val verification by verificationModel.uiState.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
+    var pushNotificationsSummary by androidx.compose.runtime.remember(context) {
+        androidx.compose.runtime.mutableStateOf(pushNotificationSettingsSummary(context))
+    }
+    LifecycleResumeEffect(context) {
+        pushNotificationsSummary = pushNotificationSettingsSummary(context)
+        onPauseOrDispose { }
+    }
 
     val access = LocalNavigationAccess.current
     val observed = access?.states?.collectAsStateWithLifecycle()?.value
@@ -117,6 +125,8 @@ fun AccountScreen(
         modifier, onRecoverPurchase, onOpenMyPurchases, onOpenAdminPickupIncidents, onOpenAdminCollectionReviews,
         onOpenAdminOrderIncidents = onOpenAdminOrderIncidents, bottomContentPadding = bottomContentPadding,
         onOpenAdminAccessConflicts = onOpenAdminAccessConflicts,
+        pushNotificationsSummary = pushNotificationsSummary,
+        onOpenPushNotificationSettings = { openPushNotificationSettings(context) },
         verification = verification, onResendVerification = verificationModel::resend, onConfirmVerified = verificationModel::confirmVerified)
 }
 
@@ -141,6 +151,8 @@ internal fun AccountContent(
     onResendVerification: () -> Unit = {},
     onConfirmVerified: () -> Unit = {},
     bottomContentPadding: Dp = 0.dp,
+    pushNotificationsSummary: String = "Configura los avisos de tus pedidos en este teléfono.",
+    onOpenPushNotificationSettings: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -312,9 +324,8 @@ internal fun AccountContent(
         AccountMenuItem(
             icon = Icons.Filled.Notifications,
             title = "Notificaciones push",
-            subtitle = stringResource(R.string.feature_pending),
-            enabled = false,
-            onClick = {},
+            subtitle = pushNotificationsSummary,
+            onClick = onOpenPushNotificationSettings,
         )
 
         AccountMenuItem(
