@@ -23,6 +23,7 @@ object ChaskiDestinations {
     const val MAIN = "main"
     const val ASSISTANT = "assistant"
     const val COMMERCIAL_DASHBOARD = "commercial_dashboard/{businessId}"
+    const val DASHBOARD_ASSISTANT = "dashboard_assistant/{businessId}?days={days}&selectedStoreId={selectedStoreId}"
 
     const val RESTAURANTS = "restaurants"
     const val RESTAURANT_DETAIL = "restaurant/{storeId}"

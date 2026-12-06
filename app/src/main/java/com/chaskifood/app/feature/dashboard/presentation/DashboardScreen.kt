@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,12 +43,14 @@ import java.util.Locale
 /** HU28 (Pencil XmisW/A5qr8/qHpBu/FCvok/xwFPt): three navigable dashboards sharing period and store. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DashboardScreen(onBack:()->Unit,viewModel:DashboardViewModel=hiltViewModel()) {
+internal fun DashboardScreen(onBack:()->Unit,viewModel:DashboardViewModel=hiltViewModel(),
+                             onAssistant:(Int,String?)->Unit={_,_->}) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     Scaffold(topBar={TopAppBar(title={Text("Indicadores")},navigationIcon={
         IconButton(onClick=onBack){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Volver")}
     })}){padding->
-        DashboardContent(state,Modifier.padding(padding),viewModel::selectView,viewModel::selectDays,viewModel::selectStore,viewModel::refresh)
+        DashboardContent(state,Modifier.padding(padding),viewModel::selectView,viewModel::selectDays,viewModel::selectStore,viewModel::refresh,
+            onAssistant={onAssistant(state.days,state.storeId)})
     }
 }
 
@@ -56,7 +59,7 @@ private val DashboardView.label get() = when(this){
 
 @Composable
 internal fun DashboardContent(state:DashboardUiState,modifier:Modifier,onView:(DashboardView)->Unit,onDays:(Int)->Unit,
-                              onStore:(String?)->Unit,onRetry:()->Unit) {
+                              onStore:(String?)->Unit,onRetry:()->Unit,onAssistant:()->Unit={}) {
     Column(modifier.fillMaxSize()) {
         TabRow(selectedTabIndex=state.view.ordinal) {
             DashboardView.entries.forEach{view->Tab(selected=state.view==view,onClick={onView(view)},text={Text(view.label)})}
@@ -70,6 +73,12 @@ internal fun DashboardContent(state:DashboardUiState,modifier:Modifier,onView:(D
                 state.stores.forEach{store->FilterChip(selected=state.storeId==store.storeId,onClick={onStore(store.storeId)},label={Text(store.name)})}
             }
             Text("Días calendario de Lima, incluido hoy.",style=MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick=onAssistant,enabled=state.data!=null && !state.loading && !state.denied,
+                modifier=Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Insights,contentDescription=null)
+                Spacer(Modifier.width(8.dp))
+                Text("Consultar indicadores con IA")
+            }
             when {
                 state.loading->CircularProgressIndicator()
                 state.denied->Notice("No tienes acceso a estos indicadores",state.message?:"Solo el propietario o un responsable de sus locales puede verlos.")

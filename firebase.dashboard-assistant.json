@@ -1,0 +1,10 @@
+{
+  "functions": [{
+    "source": "functions-dashboard-assistant",
+    "codebase": "dashboard-assistant",
+    "ignore": ["node_modules", ".git", ".gitignore", ".env*", ".secret*", "test", "**/lib/test/**",
+      "coverage", "**/*.pem", "**/*.key", "**/*.p12", "**/*.pfx", "**/*credentials*.json",
+      "**/*service-account*.json", "**/*serviceAccount*.json", "**/*firebase-adminsdk*.json", "**/*.log"],
+    "predeploy": ["npm --prefix \"$RESOURCE_DIR\" run build"]
+  }]
+}

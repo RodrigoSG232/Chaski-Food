@@ -7,6 +7,7 @@ import com.chaskifood.app.feature.assistant.presentation.AssistantViewModel
 import com.chaskifood.app.feature.orders.presentation.BuyerOrderDetailScreen
 import com.chaskifood.app.feature.orders.presentation.MyOrdersScreen
 import com.chaskifood.app.feature.orderassistant.presentation.OrderAssistantScreen
+import com.chaskifood.app.feature.dashboardassistant.presentation.DashboardAssistantScreen
 
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -612,8 +613,19 @@ fun ChaskiNavHost(
                         it.arguments?.getString("storeId")) })
             }
             protectedComposable(access, navController, ChaskiDestinations.COMMERCIAL_DASHBOARD,
-                arguments = listOf(navArgument("businessId") { type = NavType.StringType })) {
-                DashboardScreen(onBack = { navController.popBackStack() })
+                arguments = listOf(navArgument("businessId") { type = NavType.StringType })) { entry ->
+                DashboardScreen(onBack = { navController.popBackStack() }, onAssistant = { days, storeId ->
+                    val businessId = entry.arguments?.getString("businessId").orEmpty()
+                    val route = "dashboard_assistant/${Uri.encode(businessId)}?days=$days" +
+                        (storeId?.let { "&selectedStoreId=${Uri.encode(it)}" } ?: "")
+                    navController.navigate(route) { launchSingleTop = true }
+                })
+            }
+            protectedComposable(access, navController, ChaskiDestinations.DASHBOARD_ASSISTANT,
+                arguments = listOf(navArgument("businessId") { type = NavType.StringType },
+                    navArgument("days") { type = NavType.IntType; defaultValue = 7 },
+                    navArgument("selectedStoreId") { type = NavType.StringType; nullable = true; defaultValue = null })) {
+                DashboardAssistantScreen(onBack = { navController.popBackStack() })
             }
             protectedComposable(access, navController, ChaskiDestinations.ASSISTANT) { entry ->
                 val mainEntry = remember(entry) {
