@@ -2,6 +2,7 @@ package com.chaskifood.app.feature.catalog.presentation
 
 import com.chaskifood.app.ui.components.StoreSelector
 import com.chaskifood.app.core.navigation.LocalProtectedAction
+import androidx.activity.compose.BackHandler
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -120,6 +121,31 @@ internal fun StoreProductConfigurationContent(
     onCancelStoreSwitch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val pending = (state as? StoreProductConfigurationUiState.Success)
+        ?.let { pendingProductIds(it.products, drafts) }.orEmpty()
+    // A temporary loading/error state must not make an existing draft disappear from the exit guard.
+    val hasPendingChanges = if (state is StoreProductConfigurationUiState.Success) pending.isNotEmpty() else drafts.isNotEmpty()
+    var confirmExit by rememberSaveable { mutableStateOf(false) }
+    val requestBack: () -> Unit = {
+        if (!bulk.saving) {
+            if (hasPendingChanges) confirmExit = true else onBack()
+        }
+    }
+    BackHandler(enabled = hasPendingChanges || bulk.saving, onBack = requestBack)
+    LaunchedEffect(hasPendingChanges, bulk.saving) {
+        if (!hasPendingChanges && !bulk.saving) confirmExit = false
+    }
+    if (confirmExit && hasPendingChanges && bulk.pendingStoreId == null) AlertDialog(
+        onDismissRequest = { confirmExit = false },
+        title = { Text("Cambios sin guardar") },
+        text = { Text("Si sales, se perderán los cambios pendientes de este local.") },
+        confirmButton = {
+            TextButton(enabled = !bulk.saving, onClick = {
+                if (confirmExit && !bulk.saving) { confirmExit = false; onBack() }
+            }) { Text("Salir sin guardar") }
+        },
+        dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Seguir editando") } },
+    )
     if (bulk.pendingStoreId != null) AlertDialog(
         onDismissRequest = onCancelStoreSwitch,
         title = { Text("Cambios sin guardar") },
@@ -134,7 +160,7 @@ internal fun StoreProductConfigurationContent(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        AuthAppBar(onBackClick = onBack)
+        AuthAppBar(onBackClick = requestBack)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -189,7 +215,6 @@ internal fun StoreProductConfigurationContent(
                     if (state.products.isEmpty()) {
                         StateMessage("Este negocio todavía no tiene productos registrados.", onRetry = null)
                     } else {
-                        val pending = pendingProductIds(state.products, drafts)
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd),
