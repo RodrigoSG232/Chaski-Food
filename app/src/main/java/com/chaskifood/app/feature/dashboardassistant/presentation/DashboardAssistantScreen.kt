@@ -36,14 +36,6 @@ internal fun DashboardAssistantScreen(onBack: () -> Unit, viewModel: DashboardAs
         })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("${state.days} días · ${if (state.oneStore) "Local seleccionado" else "Locales autorizados"}",
-                        style = MaterialTheme.typography.titleSmall)
-                    Text("La IA interpreta los indicadores. Las cifras del dashboard siguen siendo la referencia.",
-                        style = MaterialTheme.typography.bodySmall)
-                }
-            }
             LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (state.messages.isEmpty()) item(key = "welcome") {
