@@ -4,6 +4,7 @@ import {foodDashboardSource, projectDashboards} from "../src/dashboardSource";
 import {AnalysisError, AnalysisRequest, parseRequest} from "../src/policy";
 import {DashboardAnalyst} from "../src/service";
 import {analysisPrompt, parseAnalysisAnswer} from "../src/vertex";
+import {readableMetrics} from "../src/presentation";
 
 const request: AnalysisRequest = {requestId: "155d6d1e-f2f2-4d68-95b6-6de0b7f7c722", businessId: "business",
   days: 7, storeId: null, body: "Resume mis indicadores", history: []};
@@ -81,10 +82,39 @@ test("reutiliza una respuesta durante el proceso pero verifica de nuevo el ámbi
 });
 
 test("el prompt distingue medianas, cobertura y límites; la respuesta del modelo tiene contrato acotado", () => {
-  const prompt = JSON.stringify(analysisPrompt(request, {sales: {salesMinor: 2500}}));
+  const prompt = JSON.stringify(analysisPrompt(request, projectDashboards(request, dashboards()).metrics));
   assert.ok(prompt.includes("medianas"));
   assert.ok(prompt.includes("no pronostiques"));
   assert.equal(parseAnalysisAnswer({answer: " Resumen válido "}), "Resumen válido");
   assert.throws(() => parseAnalysisAnswer({answer: "Resumen", execute: "cancel"}), AnalysisError);
   assert.throws(() => parseAnalysisAnswer({answer: "a".repeat(2501)}), AnalysisError);
+});
+
+test("presenta ausencias, soles, tiempos y motivos sin exponer campos técnicos ni confundirlos con ceros", () => {
+  const snapshot = projectDashboards(request, dashboards());
+  const sales = snapshot.metrics.sales as Record<string, unknown>;
+  const operations = snapshot.metrics.operations as Record<string, unknown>;
+  sales.salesMinor = 125099;
+  sales.averageTicketMinor = null;
+  operations.acceptanceTime = {medianSeconds: null, measured: 0, eligible: 2};
+  operations.preparationTime = {medianSeconds: 90, measured: 1, eligible: 2};
+  const readable = readableMetrics(snapshot.metrics), serialized = JSON.stringify(readable);
+  assert.ok(serialized.includes("S/ 1,250.99"));
+  assert.ok(serialized.includes("Aún no hay ventas para calcularla"));
+  assert.ok(serialized.includes("Aún no se registraron tiempos"));
+  assert.ok(serialized.includes("1 min 30 s"));
+  assert.ok(serialized.includes("Local ocupado"));
+  assert.ok(!serialized.includes("medianSeconds"));
+  assert.ok(!serialized.includes("salesMinor"));
+  assert.ok(!serialized.includes(":null"));
+  assert.equal((readable["Operación"] as Record<string, unknown>)["Pedidos cancelados por el cliente"], 0);
+});
+
+test("limpia marcadores técnicos y Markdown de la respuesta visible sin cambiar importes ni ceros", () => {
+  const answer = parseAnalysisAnswer({answer: "**Resumen**\n- Ventas: S/ 25.00\n- Cancelados: 0\n- Preparación: (null)\n- Reparto: undefined"});
+  assert.ok(answer.includes("• Ventas: S/ 25.00"));
+  assert.ok(answer.includes("Cancelados: 0"));
+  assert.ok(answer.includes("sin datos disponibles"));
+  assert.ok(!/\b(null|undefined|nan)\b/i.test(answer));
+  assert.ok(!answer.includes("**"));
 });
