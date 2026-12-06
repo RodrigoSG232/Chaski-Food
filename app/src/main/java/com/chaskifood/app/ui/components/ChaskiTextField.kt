@@ -31,6 +31,7 @@ fun ChaskiTextField(
     supportingText: String? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     singleLine: Boolean = true,
+    trailingIcon: @Composable (() -> Unit)? = null,
 ) {
     Column(modifier = modifier) {
         if (label != null) {
@@ -64,6 +65,7 @@ fun ChaskiTextField(
                 }
             },
             singleLine = singleLine,
+            trailingIcon = trailingIcon,
             isError = isError,
             supportingText = supportingText?.let { error ->
                 { Text(text = error) }
