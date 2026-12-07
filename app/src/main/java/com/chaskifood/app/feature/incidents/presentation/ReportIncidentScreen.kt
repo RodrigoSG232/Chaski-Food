@@ -34,19 +34,29 @@ import com.chaskifood.app.ui.theme.ChaskiDimens
 @Composable
 fun ReportIncidentScreen(onBack: () -> Unit, viewModel: ReportIncidentViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val visibleReports = if (state.buyer) state.buyerReports else state.incidents
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(viewModel::addPhoto) }
     Column(Modifier.fillMaxSize().background(ChaskiBackground)) {
-        ChaskiAppBar(title = "Reportar un problema", onBackClick = onBack)
+        val title = when {
+            state.buyer && visibleReports.isNotEmpty() -> "Problema reportado"
+            state.buyer && !state.listLoaded -> "Reporte del pedido"
+            else -> "Reportar un problema"
+        }
+        ChaskiAppBar(title = title, onBackClick = onBack)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(ChaskiDimens.ScreenPadding),
             verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd)) {
             state.confirmed?.let {
                 Banner("Registramos tu reporte. El equipo de Chaski lo revisará. No se hacen cobros ni devoluciones automáticas.", ok = true)
             }
             state.message?.let { Banner(it, ok = false) }
-            if (state.incidents.isNotEmpty()) {
+            if (visibleReports.isNotEmpty()) {
                 Text("Incidencias de este pedido", fontWeight = FontWeight.Bold)
-                state.incidents.forEach { IncidentRow(it) }
-            } else if (!state.loading) Text("Este pedido no tiene incidencias registradas.", style = MaterialTheme.typography.bodySmall)
+                visibleReports.forEach { IncidentRow(it, showDescription = state.buyer) }
+            } else if (state.listLoaded && !state.loading) Text("Este pedido no tiene incidencias registradas.", style = MaterialTheme.typography.bodySmall)
+            if (state.buyer && !state.loading && !state.listLoaded) {
+                TextButton(onClick = { viewModel.load() }) { Text("Reintentar consulta") }
+            }
+            if (!state.canShowForm) return@Column
             if (state.offered.isEmpty()) {
                 Text("En el estado actual del pedido no se pueden reportar problemas.")
             } else {
@@ -69,7 +79,7 @@ fun ReportIncidentScreen(onBack: () -> Unit, viewModel: ReportIncidentViewModel 
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 ChaskiButton(when { state.sending -> "Enviando…"; state.uncertain -> "Reintentar envío"; else -> "Enviar reporte" },
-                    onClick = viewModel::send, enabled = state.canSend || (state.failedPhotos.isNotEmpty() && !state.sending && !state.uploading))
+                    onClick = viewModel::send, enabled = state.canSend || (state.validDraft && state.failedPhotos.isNotEmpty() && !state.sending && !state.uploading))
             }
         }
     }
@@ -94,12 +104,13 @@ private fun PhotoRow(photo: PhotoItem, onExclude: () -> Unit, onRemove: () -> Un
 }
 
 @Composable
-internal fun IncidentRow(incident: Incident) {
+internal fun IncidentRow(incident: Incident, showDescription: Boolean = false) {
     Column(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(incident.type.label, fontWeight = FontWeight.SemiBold)
         Text(incident.status.label + if (incident.reporterRole == ReporterRole.SYSTEM) " · registrada automáticamente" else "",
             style = MaterialTheme.typography.bodySmall)
+        if (showDescription) Text(incident.description, style = MaterialTheme.typography.bodyMedium)
         incident.resolutionNote?.let { Text("Respuesta: $it", style = MaterialTheme.typography.bodySmall) }
     }
 }

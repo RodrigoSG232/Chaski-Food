@@ -25,6 +25,8 @@ data class PhotoItem(val slot: String, val bytes: ByteArray, val state: PhotoSta
 
 data class ReportIncidentUiState(
     val loading: Boolean = true,
+    val buyer: Boolean = false,
+    val listLoaded: Boolean = false,
     val incidents: List<Incident> = emptyList(),
     val offered: List<IncidentType> = emptyList(),
     val type: IncidentType? = null,
@@ -40,8 +42,10 @@ data class ReportIncidentUiState(
 ) {
     val uploading get() = photos.any { it.state == PhotoState.UPLOADING }
     val failedPhotos get() = photos.filter { it.state == PhotoState.FAILED }
-    val canSend get() = type != null && description.trim().length in MIN_INCIDENT_DESCRIPTION..MAX_INCIDENT_DESCRIPTION &&
-        !sending && !uploading && failedPhotos.isEmpty()
+    val buyerReports get() = incidents.filter { it.reporterRole == ReporterRole.BUYER }
+    val canShowForm get() = !buyer || (listLoaded && !loading && buyerReports.isEmpty() && confirmed == null)
+    val validDraft get() = type in offered && description.trim().length in MIN_INCIDENT_DESCRIPTION..MAX_INCIDENT_DESCRIPTION
+    val canSend get() = canShowForm && validDraft && !sending && !uploading && failedPhotos.isEmpty()
 }
 
 /**
@@ -56,7 +60,7 @@ class ReportIncidentViewModel @Inject constructor(
     private val orderId = saved.get<String>("orderId").orEmpty()
     private val reporter: IncidentReporter = saved.get<String>("storeId")?.takeIf { it.isNotBlank() }
         ?.let { IncidentReporter.Store(it) } ?: IncidentReporter.Buyer
-    private val _state = MutableStateFlow(ReportIncidentUiState(offered = offeredTypes(saved.get<String>("status").orEmpty(),
+    private val _state = MutableStateFlow(ReportIncidentUiState(buyer = reporter == IncidentReporter.Buyer, offered = offeredTypes(saved.get<String>("status").orEmpty(),
         saved.get<String>("outcome")?.takeIf { it.isNotBlank() }, reporter), description = saved.get<String>(DESCRIPTION).orEmpty()))
     val state = _state.asStateFlow()
     private var permit: UploadPermit? = null
@@ -69,16 +73,15 @@ class ReportIncidentViewModel @Inject constructor(
         _state.update { it.copy(loading = true) }
         val result = repository.list(reporter, orderId)
         _state.update { s -> when (result) {
-            is IncidentResult.Ok -> s.copy(loading = false, incidents = result.value.incidents, evidenceEnabled = result.value.evidenceEnabled)
-            IncidentResult.AccessDenied, IncidentResult.NotFound -> s.copy(loading = false, message = "No tienes acceso a las incidencias de este pedido.")
-            else -> s.copy(loading = false, message = "No pudimos cargar las incidencias. Revisa tu conexión.")
+            is IncidentResult.Ok -> s.copy(loading = false, listLoaded = true, incidents = result.value.incidents, evidenceEnabled = result.value.evidenceEnabled)
+            IncidentResult.AccessDenied, IncidentResult.NotFound -> s.copy(loading = false, listLoaded = false, message = "No tienes acceso a las incidencias de este pedido.")
+            else -> s.copy(loading = false, listLoaded = false, message = "No pudimos cargar las incidencias. Revisa tu conexión.")
         } }
     }
 
     fun selectType(type: IncidentType) = _state.update { it.copy(type = type, message = null) }
     /** Kept in SavedStateHandle too, so the text survives process death (rotation already keeps the ViewModel). */
     fun describe(text: String) {
-        if (text.length > MAX_INCIDENT_DESCRIPTION) return
         saved[DESCRIPTION] = text
         _state.update { it.copy(description = text) }
     }
@@ -103,7 +106,7 @@ class ReportIncidentViewModel @Inject constructor(
     fun send() = viewModelScope.launch {
         val s = _state.value
         val type = s.type ?: return@launch
-        if (s.sending) return@launch
+        if (!s.canShowForm || !s.validDraft || s.sending || s.uploading) return@launch
         _state.update { it.copy(sending = true, message = null) }
         val toUpload = s.photos.filter { it.state == PhotoState.READY || it.state == PhotoState.FAILED }
         val needsPermit = s.photos.any { it.state != PhotoState.EXCLUDED }
@@ -145,7 +148,8 @@ class ReportIncidentViewModel @Inject constructor(
         when (result) {
             is IncidentResult.Ok -> {
                 saved.remove<String>(OPERATION); saved.remove<String>(PERMIT); saved.remove<String>(DESCRIPTION); permit = null
-                _state.update { it.copy(sending = false, uncertain = false, confirmed = result.value, type = null, description = "", photos = emptyList()) }
+                _state.update { it.copy(sending = false, uncertain = false, confirmed = result.value, type = null, description = "", photos = emptyList(),
+                    incidents = if (it.buyer) listOf(result.value) else it.incidents) }
                 load()
             }
             is IncidentResult.Refused -> if (result.code == EVIDENCE_DISABLED) evidenceSwitchedOff() else stop(refusal(result.code))

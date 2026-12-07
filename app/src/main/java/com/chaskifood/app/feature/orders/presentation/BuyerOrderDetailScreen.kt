@@ -87,7 +87,7 @@ internal fun BuyerOrderDetailContent(state: BuyerOrderDetailUiState, onBack: () 
                 state.notFound -> OrdersMessage(Icons.Filled.SearchOff, "No encontramos este pedido",
                     "Puede que no exista o que no pertenezca a esta cuenta.", "Volver a mis pedidos", ChaskiButtonVariant.Outlined, onBack)
                 detail != null -> DetailBody(detail, state.message, state.notice, state.cancelling, onRefresh,
-                    { confirmCancellation = true }, onTrack, onRate, onReport, onAssistant, state.cancellationOption)
+                    { confirmCancellation = true }, onTrack, onRate, onReport, onAssistant, state.cancellationOption, state.incidentAction)
                 state.message != null -> OrdersMessage(Icons.Filled.WifiOff, "No pudimos cargar el pedido", state.message,
                     "Reintentar", ChaskiButtonVariant.Primary, onRefresh)
                 else -> OrdersLoading("Cargando el pedido…")
@@ -102,7 +102,8 @@ private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: Strin
     onTrack: (String) -> Unit, onRate: (String) -> Unit = {},
     onReport: (String, String, String?) -> Unit = { _, _, _ -> },
     onAssistant: (String) -> Unit = {},
-    cancellationOption: BuyerCancellationOption = buyerCancellationOption(detail.summary.status, detail.summary.deliveryOutcome)) {
+    cancellationOption: BuyerCancellationOption = buyerCancellationOption(detail.summary.status, detail.summary.deliveryOutcome),
+    incidentAction: BuyerIncidentAction = BuyerIncidentAction.Checking) {
     val summary = detail.summary
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(ChaskiDimens.SpacingLg),
         verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd)) {
@@ -137,19 +138,26 @@ private fun DetailBody(detail: BuyerOrderDetail, message: String?, notice: Strin
         // HU27: the rating screen asks the server for eligibility (window, already rated); here only COMPLETED opens it.
         // HU26: report or consult incidents; the server decides type/window, the screen only offers the valid ones.
         // HU18: fuera de PENDING_CONFIRMATION no hay cancelación; se explica y se ofrece HU26 si su matriz lo permite.
-        when (cancellationOption) {
-            BuyerCancellationOption.Cancellable ->
-                item("report") { ChaskiButton("Reportar un problema o ver incidencias", onClick = {
-                    onReport(summary.orderId, summary.status, summary.deliveryOutcome) }, variant = ChaskiButtonVariant.Outlined) }
-            BuyerCancellationOption.ReportInstead -> item("not-cancellable") {
-                DetailCard {
-                    Text("Este pedido ya no se puede cancelar", style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold, color = ChaskiTextPrimary)
-                    ChaskiButton("Reportar un problema", onClick = {
-                        onReport(summary.orderId, summary.status, summary.deliveryOutcome) }, variant = ChaskiButtonVariant.Outlined)
-                }
+        if (cancellationOption == BuyerCancellationOption.ReportInstead) item("not-cancellable") {
+            DetailCard {
+                Text("Este pedido ya no se puede cancelar", style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold, color = ChaskiTextPrimary)
             }
-            BuyerCancellationOption.None -> Unit
+        }
+        if (incidentAction != BuyerIncidentAction.Hidden) item("report") {
+            when (incidentAction) {
+                BuyerIncidentAction.Checking -> Text("Consultando si hay un reporte…", style = MaterialTheme.typography.bodySmall)
+                BuyerIncidentAction.Unavailable -> DetailCard {
+                    Text("No pudimos consultar el reporte.")
+                    TextButton(onClick = onRetry) { Text("Reintentar consulta") }
+                }
+                BuyerIncidentAction.Report, BuyerIncidentAction.ViewReport -> {
+                    val label = if (incidentAction == BuyerIncidentAction.ViewReport) "Ver problema reportado" else "Reportar un problema"
+                    ChaskiButton(label, onClick = { onReport(summary.orderId, summary.status, summary.deliveryOutcome) },
+                        variant = ChaskiButtonVariant.Outlined)
+                }
+                BuyerIncidentAction.Hidden -> Unit
+            }
         }
         if (summary.status == "COMPLETED")
             item("rate") { ChaskiButton("Valorar o ver valoración", onClick = { onRate(summary.orderId) },

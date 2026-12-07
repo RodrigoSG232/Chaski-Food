@@ -66,6 +66,20 @@ class ReportIncidentViewModelTest {
         assertEquals(listOf(IncidentType.PICKUP_PROBLEM, IncidentType.OTHER), model(Repo(), Uploader(), "PREPARING", "", "store-1").state.value.offered)
     }
 
+    @Test fun `description limits apply after trimming for every allowed reason`() = runTest {
+        val repo = Repo()
+        val vm = model(repo, Uploader()); runCurrent()
+        for (type in listOf(IncidentType.MISSING_ITEMS, IncidentType.OTHER)) {
+            vm.selectType(type)
+            for ((length, enabled) in listOf(0 to false, 9 to false, 10 to true, 500 to true, 501 to false)) {
+                vm.describe("  " + "x".repeat(length) + "  ")
+                assertEquals("$type with $length characters", enabled, vm.state.value.canSend)
+            }
+        }
+        vm.send(); runCurrent()
+        assertTrue(repo.reports.isEmpty())
+    }
+
     @Test fun `a failed photo blocks sending until the user excludes it explicitly`() = runTest {
         val repo = Repo().apply { reportResult = IncidentResult.Ok(Incident("i", "o", IncidentType.OTHER, IncidentStatus.OPEN, "d", ReporterRole.BUYER, 1, null, 1)) }
         val up = Uploader().apply { failing += "2" }
