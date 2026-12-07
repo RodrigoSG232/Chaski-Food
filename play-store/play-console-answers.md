@@ -4,8 +4,8 @@ Estas respuestas se basan en una auditoría del AAB y del código actual. Confir
 
 ## Política de privacidad
 
-- URL: pendiente de desplegar `hosting/public/privacy/index.html` en Firebase Hosting.
-- Bloqueo actual: falta crear el correo público del proyecto.
+- URL: `https://chaski-food-9adba.web.app/privacy/`.
+- Correo público: `chaskifood2@gmail.com`.
 
 ## Detalles de acceso
 
@@ -36,8 +36,9 @@ Estas respuestas se basan en una auditoría del AAB y del código actual. Confir
 
 - Consultar `data-safety-es.md`.
 - Datos cifrados en tránsito: **Sí** para producción (HTTPS/Firebase).
-- Los usuarios pueden solicitar eliminación: se podrá responder **Sí** únicamente cuando exista una vía pública operativa y el proceso backend esté implementado.
-- Actualmente hay un bloqueo: la app permite crear cuentas, pero no contiene eliminación de cuenta dentro de la app.
+- Los usuarios pueden solicitar eliminación: **Sí** después de publicar y comprobar `https://chaski-food-9adba.web.app/delete-account/`.
+- La ruta dentro de la app es `Cuenta → Eliminar cuenta y datos`; abre el recurso web, alternativa expresamente admitida por Google Play.
+- Creación de cuenta: marcar **Nombre de usuario, contraseña y otros tipos de autenticación** y **OAuth**.
 
 ## Apps gubernamentales
 
@@ -55,7 +56,7 @@ Estas respuestas se basan en una auditoría del AAB y del código actual. Confir
 ## Categoría y contacto
 
 - Aplicación / **Comida y bebida**.
-- Correo público: `PENDIENTE_CORREO_PROYECTO`.
+- Correo público: `chaskifood2@gmail.com`.
 - Nombre del desarrollador, dirección y teléfono: usar los datos legales de la cuenta de desarrollador.
 
 ## Ficha de Play Store

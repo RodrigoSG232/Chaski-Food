@@ -1,6 +1,6 @@
 # Preparación para Google Play — Chaski Food
 
-Este directorio reúne borradores y recursos para completar Play Console. No desplegar la política mientras exista el marcador `PENDIENTE_CORREO_PROYECTO`.
+Este directorio reúne los recursos para completar Play Console y publicar la información legal mediante Firebase Hosting.
 
 ## Estado
 
@@ -10,8 +10,11 @@ Este directorio reúne borradores y recursos para completar Play Console. No des
 - [x] Textos de la ficha de Play Store.
 - [x] Respuestas preliminares de los formularios de Play Console.
 - [x] Icono y gráfico de funciones provisionales.
-- [ ] Crear correo público del proyecto y reemplazar `PENDIENTE_CORREO_PROYECTO`.
-- [ ] Implementar eliminación de cuenta dentro de la app y su eliminación segura en backend.
+- [x] Configurar el correo público `chaskifood2@gmail.com`.
+- [x] Preparar la ruta pública de solicitud de eliminación de cuenta.
+- [x] Añadir dentro de la app el acceso a la solicitud de eliminación.
+- [x] Implementar dentro de la app una ruta al recurso web, alternativa admitida por Google Play.
+- [ ] Documentar y ejecutar cada solicitud manual verificada dentro de los plazos publicados.
 - [ ] Crear una cuenta permanente para revisión y completar `access-instructions.md`.
 - [ ] Capturar al menos dos pantallas reales de teléfono sin datos personales.
 - [ ] Revisar la matriz de Seguridad de los datos con el responsable del proyecto.

@@ -35,6 +35,6 @@ Chaski Food utiliza controles de acceso según el tipo de usuario. Algunas funci
 
 ## Contacto
 
-- Correo: `PENDIENTE_CORREO_PROYECTO`
+- Correo: `chaskifood2@gmail.com`
 - Sitio web: URL de Firebase Hosting pendiente
 - Teléfono: opcional

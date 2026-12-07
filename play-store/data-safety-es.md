@@ -41,5 +41,6 @@ Determinar con el responsable legal si cada proveedor califica como “proveedor
 
 - Producción usa HTTPS y Firebase; declarar cifrado en tránsito: **Sí**.
 - La app excluye sesiones, tokens y caché Firestore de copias de seguridad/transferencias.
-- Falta un flujo de eliminación de cuenta dentro de la app y un proceso backend que elimine o anonimice los datos asociados respetando obligaciones legales.
-- La política y la página web de solicitud ya tienen borradores, pero no deben publicarse con marcadores pendientes.
+- La app ofrece `Cuenta → Eliminar cuenta y datos`, que abre el recurso web público admitido por Google Play.
+- La solicitud se inicia desde `https://chaski-food-9adba.web.app/delete-account/` y se procesa manualmente tras verificar la titularidad.
+- El equipo debe acusar recibo en 7 días calendario y completar la solicitud en 30 días calendario; los registros mínimos restringidos indicados en la política pueden conservarse hasta 12 meses.
