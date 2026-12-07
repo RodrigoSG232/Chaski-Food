@@ -57,7 +57,7 @@ class BuyerOrderDetailCancellationViewModelTest {
             details += BuyerOrderDetailResult.Loaded(detail("CANCELLED"))
             cancellationResult = BuyerOrderCancellationResult.Cancelled
         }
-        val viewModel = BuyerOrderDetailViewModel(repo, SavedStateHandle(mapOf("orderId" to orderId)))
+        val viewModel = BuyerOrderDetailViewModel(repo, SavedStateHandle(mapOf("orderId" to orderId)), TestBuyerIncidents)
         runCurrent()
 
         viewModel.cancel()
@@ -71,7 +71,7 @@ class BuyerOrderDetailCancellationViewModelTest {
 
     @Test fun preparingOrderNeverCallsCancellationRepository() = runTest {
         val repo = Repo(session).apply { details += BuyerOrderDetailResult.Loaded(detail("PREPARING")) }
-        val viewModel = BuyerOrderDetailViewModel(repo, SavedStateHandle(mapOf("orderId" to orderId)))
+        val viewModel = BuyerOrderDetailViewModel(repo, SavedStateHandle(mapOf("orderId" to orderId)), TestBuyerIncidents)
         runCurrent()
 
         viewModel.cancel()
@@ -87,7 +87,7 @@ class BuyerOrderDetailCancellationViewModelTest {
             details += BuyerOrderDetailResult.Loaded(detail("PREPARING"))
             cancellationResult = BuyerOrderCancellationResult.NotAllowed
         }
-        val viewModel = BuyerOrderDetailViewModel(repo, SavedStateHandle(mapOf("orderId" to orderId)))
+        val viewModel = BuyerOrderDetailViewModel(repo, SavedStateHandle(mapOf("orderId" to orderId)), TestBuyerIncidents)
         runCurrent()
 
         viewModel.cancel()

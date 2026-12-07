@@ -1,5 +1,10 @@
 package com.chaskifood.app.feature.orders.presentation
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.MotionEvent
+import androidx.annotation.DrawableRes
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -10,6 +15,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import com.chaskifood.app.R
 import com.chaskifood.app.core.map.CHASKI_MAP_STYLE_URL
 import com.chaskifood.app.core.map.rememberLifecycleMapView
 import com.chaskifood.app.feature.orders.domain.BuyerMapPoint
@@ -21,7 +27,7 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
-import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
@@ -38,7 +44,12 @@ private const val POINTS = "chaski-tracking-points"
 private const val ACCURACY = "chaski-tracking-accuracy"
 
 /** Kind of each marker; the color mapping mirrors the approved Pencil legend (HU23 / 01). */
-internal enum class TrackingMarker(val color: String) { STORE("#212121"), DESTINATION("#D42323"), RIDER("#1565C0"), RIDER_STALE("#9E9E9E") }
+internal enum class TrackingMarker(val color: String, @DrawableRes val icon: Int) {
+    STORE("#171717", R.drawable.tracking_store),
+    DESTINATION("#BC202A", R.drawable.tracking_destination),
+    RIDER("#1565C0", R.drawable.tracking_rider),
+    RIDER_STALE("#606975", R.drawable.tracking_rider),
+}
 
 /**
  * HU23 (D-A2): read-only delivery map. Store and destination come from the order snapshots, the rider only from a valid
@@ -52,6 +63,7 @@ internal fun DeliveryTrackingMap(store: BuyerMapPoint?, destination: BuyerMapPoi
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
     var userMoved by remember { mutableStateOf(false) }
+    var gestureActive by remember { mutableStateOf(false) }
     val mapView: MapView = rememberLifecycleMapView()
     DisposableEffect(mapView) {
         var disposed = false
@@ -73,9 +85,23 @@ internal fun DeliveryTrackingMap(store: BuyerMapPoint?, destination: BuyerMapPoi
                 loaded.addLayer(FillLayer(ACCURACY, ACCURACY).withProperties(
                     PropertyFactory.fillColor(Expression.get("color")), PropertyFactory.fillOpacity(0.18f),
                     PropertyFactory.fillOutlineColor(Expression.get("color"))))
-                loaded.addLayer(CircleLayer(POINTS, POINTS).withProperties(
-                    PropertyFactory.circleColor(Expression.get("color")), PropertyFactory.circleRadius(8f),
-                    PropertyFactory.circleStrokeColor("#FFFFFF"), PropertyFactory.circleStrokeWidth(2f)))
+                TrackingMarker.entries.forEach { kind ->
+                    val icon = requireNotNull(ContextCompat.getDrawable(mapView.context, kind.icon)).mutate()
+                    icon.setTint(android.graphics.Color.parseColor(kind.color))
+                    val size = (36 * mapView.resources.displayMetrics.density).toInt()
+                    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(bitmap)
+                    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                    paint.color = android.graphics.Color.WHITE
+                    canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
+                    val inset = size / 7
+                    icon.setBounds(inset, inset, size - inset, size - inset)
+                    icon.draw(canvas)
+                    loaded.addImage(kind.name, bitmap)
+                }
+                loaded.addLayer(SymbolLayer(POINTS, POINTS).withProperties(
+                    PropertyFactory.iconImage(Expression.get("kind")),
+                    PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true)))
                 map = native; style = loaded; failure(false)
             }
         }
@@ -94,14 +120,21 @@ internal fun DeliveryTrackingMap(store: BuyerMapPoint?, destination: BuyerMapPoi
                 .map { (lat, lng) -> Point.fromLngLat(lng, lat) }))).apply { addStringProperty("color", riderKind.color) }
         }
         loaded.getSourceAs<GeoJsonSource>(ACCURACY)?.setGeoJson(FeatureCollection.fromFeatures(listOfNotNull(halo)))
-        if (!userMoved) map?.let { frame(it, store, destination, rider) }
+        if (!userMoved && !gestureActive) map?.let { frame(it, store, destination, rider) }
     }
     LaunchedEffect(recenterRequest) {
         if (recenterRequest == 0) return@LaunchedEffect
-        userMoved = false
         map?.let { frame(it, store, destination, rider) }
     }
-    AndroidView(factory = { mapView }, modifier = modifier)
+    AndroidView(factory = {
+        mapView.apply {
+            setOnTouchListener { view, event ->
+                gestureActive = event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL
+                view.parent?.requestDisallowInterceptTouchEvent(gestureActive)
+                false
+            }
+        }
+    }, modifier = modifier)
 }
 
 private fun feature(longitude: Double, latitude: Double, kind: TrackingMarker) =

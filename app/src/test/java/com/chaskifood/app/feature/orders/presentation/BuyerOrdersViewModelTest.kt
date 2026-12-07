@@ -1,5 +1,6 @@
 package com.chaskifood.app.feature.orders.presentation
 
+import com.chaskifood.app.feature.incidents.domain.*
 import androidx.lifecycle.SavedStateHandle
 import com.chaskifood.app.feature.orders.domain.*
 import kotlinx.coroutines.*
@@ -106,9 +107,9 @@ class BuyerOrdersViewModelTest {
             override suspend fun detail(session: BuyerOrdersSession, orderId: String): BuyerOrderDetailResult { ids += orderId; return BuyerOrderDetailResult.NotFound }
             override suspend fun cancel(session: BuyerOrdersSession, orderId: String) = BuyerOrderCancellationResult.Unavailable
         }
-        val bad = BuyerOrderDetailViewModel(repo, SavedStateHandle(mapOf("orderId" to "../x"))); runCurrent()
+        val bad = BuyerOrderDetailViewModel(repo, SavedStateHandle(mapOf("orderId" to "../x")), TestBuyerIncidents); runCurrent()
         assertTrue(bad.state.value.notFound); assertTrue(repo.ids.isEmpty())
-        val vm = BuyerOrderDetailViewModel(repo, SavedStateHandle(mapOf("orderId" to id(5)))); runCurrent()
+        val vm = BuyerOrderDetailViewModel(repo, SavedStateHandle(mapOf("orderId" to id(5))), TestBuyerIncidents); runCurrent()
         assertTrue(vm.state.value.notFound); assertEquals(listOf(id(5)), repo.ids)
         repo.session.value = null; runCurrent(); assertFalse(vm.state.value.signedIn); assertNull(vm.state.value.detail)
     }
@@ -128,11 +129,19 @@ class BuyerOrdersViewModelTest {
             }
             override suspend fun cancel(session: BuyerOrdersSession, orderId: String) = BuyerOrderCancellationResult.Unavailable
         }
-        val vm = BuyerOrderDetailViewModel(repo, SavedStateHandle(mapOf("orderId" to id(7))))
+        val vm = BuyerOrderDetailViewModel(repo, SavedStateHandle(mapOf("orderId" to id(7))), TestBuyerIncidents)
         runCurrent(); assertEquals(1, repo.reads)
         vm.refresh(); runCurrent(); assertEquals(2, repo.reads)
         vm.refreshFromNotification(); runCurrent(); assertEquals(3, repo.reads)
         gate.complete(Unit); runCurrent()
         assertTrue(vm.state.value.notFound)
     }
+}
+
+internal object TestBuyerIncidents : IncidentRepository {
+    override suspend fun list(reporter: IncidentReporter, orderId: String) =
+        IncidentResult.Ok(IncidentList(emptyList(), false))
+    override suspend fun permit(reporter: IncidentReporter, orderId: String, permitId: String) = error("Unexpected permit")
+    override suspend fun report(reporter: IncidentReporter, orderId: String,
+        report: IncidentReport) = error("Unexpected report")
 }

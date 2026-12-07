@@ -3,7 +3,6 @@ package com.chaskifood.app.feature.orders.presentation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MyLocation
@@ -11,7 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -85,7 +84,7 @@ private fun TrackingBody(tracking: BuyerTracking, now: Long, connectionMessage: 
         }
     }
     Column(Modifier.padding(ChaskiDimens.SpacingLg), verticalArrangement = Arrangement.spacedBy(ChaskiDimens.SpacingMd)) {
-        if (sheet.showMap && !mapFailed) TrackingLegend(tracking.position != null)
+        if (sheet.showMap && !mapFailed) TrackingLegend(tracking.position != null, sheet.riderStale)
         BuyerOrderStatusChip(tracking.status, true, tracking.deliveryOutcome)
         Text(sheet.headline, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = ChaskiTextPrimary)
         sheet.lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = ChaskiTextSecondary) }
@@ -103,12 +102,14 @@ private fun TrackingBody(tracking: BuyerTracking, now: Long, connectionMessage: 
 }
 
 @Composable
-private fun TrackingLegend(withRider: Boolean) {
+private fun TrackingLegend(withRider: Boolean, riderStale: Boolean) {
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         listOfNotNull(TrackingMarker.STORE to "Local", TrackingMarker.DESTINATION to "Destino",
-            if (withRider) TrackingMarker.RIDER to "Repartidor" else null).forEach { (kind, label) ->
+            if (!withRider) null else if (riderStale) TrackingMarker.RIDER_STALE to "Última ubicación"
+            else TrackingMarker.RIDER to "Repartidor").forEach { (kind, label) ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(Color(android.graphics.Color.parseColor(kind.color))))
+                Icon(painterResource(kind.icon), contentDescription = null, modifier = Modifier.size(18.dp),
+                    tint = Color(android.graphics.Color.parseColor(kind.color)))
                 Text(label, style = MaterialTheme.typography.bodySmall, color = ChaskiTextSecondary)
             }
         }
@@ -151,13 +152,12 @@ internal fun trackingSheet(tracking: BuyerTracking, now: Long, connectionProblem
             else -> "$rider va camino al local"
         }.also { lines += "El mapa aparecerá cuando el repartidor recoja tu pedido." }
         "IN_DELIVERY" -> {
-            if (eta != null) lines += "Llegada estimada: ${formatOrderClockTime(eta)} (según Chaski Rider)"
+            if (eta != null) lines += "Llegada estimada: ${formatOrderClockTime(eta)}"
             else lines += "Llegada estimada no disponible"
             when {
                 tracking.position == null -> lines += "Esperando la primera ubicación del repartidor."
-                stale -> warning = "Última ubicación hace ${(now - tracking.position.recordedAtEpochMillis) / 60_000} min. Puede no ser la actual."
-                else -> lines += "Ubicación actualizada hace ${((now - tracking.position.recordedAtEpochMillis) / 1000).coerceAtLeast(0)} s · " +
-                    "precisión ±${tracking.position.accuracyMeters.toInt()} m"
+                stale -> warning = "Última ubicación hace ${(now - tracking.position.recordedAtEpochMillis) / 60_000} min"
+                else -> lines += "Ubicación actualizada hace ${((now - tracking.position.recordedAtEpochMillis) / 1000).coerceAtLeast(0)} s"
             }
             if (tracking.stage == "AT_CUSTOMER") "Tu repartidor llegó" else "$rider lleva tu pedido"
         }
