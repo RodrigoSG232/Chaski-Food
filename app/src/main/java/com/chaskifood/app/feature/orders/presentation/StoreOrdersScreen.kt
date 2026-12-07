@@ -164,16 +164,14 @@ internal fun StoreOrdersContent(state:StoreOrdersUiState,onBack:()->Unit={},onRe
             if(order.status==OrderStatus.IN_DELIVERY&&order.riderManaged)PickupNotice(Icons.Filled.LocalShipping,
                 "Recogido por el repartidor y en camino al cliente. Confirmado por Chaski Rider.",ChaskiStatusObservedBg,ChaskiStatusObservedFg)
             HorizontalDivider(color=ChaskiDivider)
-            Text("Productos",style=MaterialTheme.typography.labelMedium,color=ChaskiTextMuted)
-            order.items.take(2).forEach { item ->
-                Text("${item.quantity} × ${item.name}",style=MaterialTheme.typography.bodyMedium)
-            }
-            if(order.items.size>2) Text("+${order.items.size-2} productos más",
-                style=MaterialTheme.typography.bodySmall,color=ChaskiTextMuted)
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                Text("Total",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
-                Text(formatCartPrice(order.amounts.totalMinor),style=MaterialTheme.typography.titleMedium,
-                    fontWeight=FontWeight.Bold,color=ChaskiPrice)
+            if(!expanded) {
+                Text("Productos",style=MaterialTheme.typography.labelMedium,color=ChaskiTextMuted)
+                order.items.take(2).forEach { item ->
+                    Text("${item.quantity} × ${item.name}",style=MaterialTheme.typography.bodyMedium)
+                }
+                if(order.items.size>2) Text("+${order.items.size-2} productos más",
+                    style=MaterialTheme.typography.bodySmall,color=ChaskiTextMuted)
+                ProductsSubtotal(order.amounts.subtotalMinor)
             }
             Text(storePaymentText(order),style=MaterialTheme.typography.bodySmall,color=ChaskiTextMuted)
             TextButton(onClick=onToggle,modifier=Modifier.align(androidx.compose.ui.Alignment.End)) {
@@ -193,9 +191,7 @@ internal fun StoreOrdersContent(state:StoreOrdersUiState,onBack:()->Unit={},onRe
                             fontWeight=FontWeight.SemiBold)
                     }
                 }
-                OrderAmountRow("Subtotal",order.amounts.subtotalMinor)
-                OrderAmountRow("Reparto",order.amounts.deliveryFeeMinor)
-                OrderAmountRow("Propina",order.amounts.tipMinor)
+                ProductsSubtotal(order.amounts.subtotalMinor)
                 if(order.status==OrderStatus.PENDING_CONFIRMATION) {
                     ChaskiButton("Aceptar pedido",onClick=onAccept,enabled=actionsEnabled)
                     ChaskiButton("Rechazar pedido",onClick=onReject,enabled=actionsEnabled,
@@ -273,7 +269,7 @@ internal fun StoreOrdersContent(state:StoreOrdersUiState,onBack:()->Unit={},onRe
 
 /** E4: never presents an already paid order (legacy prepaid or collected by Rider) as pending collection. */
 internal fun storePaymentText(order:StoreOrderSummary):String=when(order.paymentStatus){
-    com.chaskifood.app.feature.orders.domain.OrderPaymentStatus.PENDING->"Por cobrar contra entrega: ${formatCartPrice(order.amountToCollectMinor!!)}"
+    com.chaskifood.app.feature.orders.domain.OrderPaymentStatus.PENDING->"Pago contra entrega pendiente"
     com.chaskifood.app.feature.orders.domain.OrderPaymentStatus.PAID->"Pago registrado"
     null->"Efectivo al recibir · PEN"
 }
@@ -335,10 +331,12 @@ internal fun riderVehicleText(assignment:StoreRiderAssignment):String {
     }
 }
 
-@Composable private fun OrderAmountRow(label:String,amountMinor:Long) {
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-        Text(label,style=MaterialTheme.typography.bodyMedium,color=ChaskiTextMuted)
-        Text(formatCartPrice(amountMinor),style=MaterialTheme.typography.bodyMedium)
+@Composable private fun ProductsSubtotal(subtotalMinor: Long) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("Subtotal de productos", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(formatCartPrice(subtotalMinor), style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold, color = ChaskiPrice)
     }
 }
 

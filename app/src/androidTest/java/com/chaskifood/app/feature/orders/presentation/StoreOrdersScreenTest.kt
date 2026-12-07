@@ -5,6 +5,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import com.chaskifood.app.core.access.domain.*
@@ -33,15 +34,79 @@ class StoreOrdersScreenTest {
         for(action in listOf("Preparar","Cancelar pedido"))compose.onNodeWithText(action).assertDoesNotExist()
         compose.onNodeWithText("Teléfono del comprador").assertDoesNotExist()
     }
+    @Test fun allQueuesShowOnlyProductSubtotalAndKeepTheirActions() {
+        val orderTime = System.currentTimeMillis()
+        val items = listOf(StoreOrderLine("hamburguesa", "Hamburguesa", 2, 1800, 3600),
+            StoreOrderLine("bebida", "Bebida", 1, 600, 600))
+        fun orderFor(status: OrderStatus): StoreOrderSummary {
+            val hasEstimate = status == OrderStatus.PREPARING || status == OrderStatus.READY_FOR_PICKUP
+            val ready = status == OrderStatus.READY_FOR_PICKUP
+            return StoreOrderSummary((status.ordinal + 4).toString().repeat(64), orderTime, items,
+                OrderAmounts(4200, 700, 5100, 200), status,
+                estimatedPreparationMinutes = if (hasEstimate) 30 else null,
+                estimatedReadyAtEpochMillis = if (hasEstimate) orderTime + 1_800_000 else null,
+                readyAtEpochMillis = if (ready) orderTime else null,
+                pickup = if (ready) StorePickup(StoreRiderAssignment("asignacion", 1, "Carlos", "MOTORCYCLE", "ABC-123"),
+                    verified = false, locked = false, attemptsRemaining = 5) else null,
+                paymentStatus = if (status == OrderStatus.PENDING_CONFIRMATION) null else OrderPaymentStatus.PENDING,
+                amountToCollectMinor = if (status == OrderStatus.PENDING_CONFIRMATION) null else 5100)
+        }
+
+        val state = mutableStateOf(StoreOrdersUiState(context, loading = false))
+        var verifiedOrder: String? = null
+        compose.setContent {
+            ChaskiTheme { StoreOrdersContent(state.value, onVerifyPickup = { verifiedOrder = it }) }
+        }
+        fun checkAmounts() {
+            compose.onAllNodesWithText("Subtotal de productos").assertCountEquals(1)
+            compose.onAllNodesWithText("S/ 42.00").assertCountEquals(1)
+            for (hidden in listOf("Reparto", "Propina", "Total", "S/ 7.00", "S/ 2.00", "S/ 51.00")) {
+                compose.onNodeWithText(hidden).assertDoesNotExist()
+            }
+            compose.onNodeWithText("Por cobrar", substring = true).assertDoesNotExist()
+        }
+        for (status in OrderStatus.entries) {
+            val order = orderFor(status)
+            compose.runOnIdle { state.value = state.value.copy(selectedStatus = status, orders = listOf(order)) }
+            compose.onNodeWithText("Ver detalle").performScrollTo().assertIsDisplayed()
+            checkAmounts()
+            compose.onNodeWithText("2 × Hamburguesa").assertIsDisplayed()
+            compose.onNodeWithText("1 × Bebida").assertIsDisplayed()
+            compose.onNodeWithText("S/ 18.00 c/u").assertDoesNotExist()
+            compose.onNodeWithText("Ver detalle").performClick()
+            checkAmounts()
+            for (visible in listOf("S/ 18.00 c/u", "S/ 6.00 c/u", "S/ 36.00", "S/ 6.00")) {
+                compose.onNodeWithText(visible).performScrollTo().assertIsDisplayed()
+            }
+            when (status) {
+                OrderStatus.PENDING_CONFIRMATION -> {
+                    compose.onNodeWithText("Aceptar pedido").performScrollTo().assertIsDisplayed()
+                    compose.onNodeWithText("Rechazar pedido").performScrollTo().assertIsDisplayed()
+                }
+                OrderStatus.PREPARING -> {
+                    compose.onNodeWithText("Marcar pedido listo").performScrollTo().assertIsDisplayed()
+                    compose.onNodeWithText("Ampliar tiempo").performScrollTo().assertIsDisplayed()
+                }
+                OrderStatus.READY_FOR_PICKUP -> {
+                    compose.onNodeWithText("Verificar código del repartidor").performScrollTo().performClick()
+                    compose.runOnIdle { assertEquals(order.orderId, verifiedOrder) }
+                }
+                OrderStatus.IN_DELIVERY -> compose.onNodeWithText("En camino al cliente", substring = true,
+                    ignoreCase = true).performScrollTo().assertIsDisplayed()
+            }
+            compose.onNodeWithText("Ocultar detalle").performScrollTo().performClick()
+        }
+    }
+
     @Test fun emptyErrorAndManualRefreshHaveConcreteCallbacks() {
         var refreshes=0
         val state=mutableStateOf(StoreOrdersUiState(context,loading=false))
         compose.setContent{ChaskiTheme{StoreOrdersContent(state.value,onRefresh={refreshes++})}}
-        compose.onNodeWithText("No hay pedidos pendientes en este local.").assertIsDisplayed()
+        compose.onNodeWithText("No hay pedidos en esta sección.").assertIsDisplayed()
         compose.onNodeWithText("Actualizar bandeja").performClick()
         compose.runOnIdle {assertEquals(1,refreshes);state.value=state.value.copy(message="Red no disponible")}
         compose.onNodeWithText("Red no disponible").assertIsDisplayed()
-        compose.onNodeWithText("No hay pedidos pendientes en este local.").assertDoesNotExist()
+        compose.onNodeWithText("No hay pedidos en esta sección.").assertDoesNotExist()
     }
     @Test fun preparingQueueOffersAnExtensionDialogInsteadOfDecisionActions() {
         val preparing=StoreOrderSummary("3".repeat(64),1800000000000,listOf(StoreOrderLine("p","Plato",1,1000,1000)),
@@ -87,7 +152,7 @@ class StoreOrdersScreenTest {
         compose.setContent{ChaskiTheme{StoreOrdersContent(state.value,onMore={more++})}}
         compose.onNodeWithText("Cargar más").performScrollTo().performClick()
         compose.runOnIdle {assertEquals(1,more);state.value=state.value.copy(orders=state.value.orders+order("2".repeat(64)),nextCursor=null)}
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Pedido 22222222"))
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).performScrollToNode(hasText("Pedido 22222222"))
         compose.onNodeWithText("Pedido 22222222").assertIsDisplayed();compose.onNodeWithText("Cargar más").assertDoesNotExist()
     }
     @Test fun permissionLossRemovesPreviouslyVisibleOrderDetails() {
