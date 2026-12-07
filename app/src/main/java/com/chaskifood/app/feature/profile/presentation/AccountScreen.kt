@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.GppMaybe
 import androidx.compose.material.icons.filled.Lock
@@ -59,6 +60,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.chaskifood.app.core.navigation.LocalNavigationAccess
 import com.chaskifood.app.core.access.domain.*
 import com.chaskifood.app.feature.auth.domain.AuthUser
+import com.chaskifood.app.feature.profile.domain.AccountDeletionResource
 import com.chaskifood.app.ui.theme.ChaskiTheme
 import com.chaskifood.app.R
 import com.chaskifood.app.ui.theme.ChaskiAdminAccent
@@ -104,6 +106,14 @@ fun AccountScreen(
         pushNotificationsSummary = pushNotificationSettingsSummary(context)
         onPauseOrDispose { }
     }
+    val openAccountDeletion = {
+        context.startActivity(
+            android.content.Intent(
+                android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse(AccountDeletionResource.URL),
+            ),
+        )
+    }
 
     val access = LocalNavigationAccess.current
     val observed = access?.states?.collectAsStateWithLifecycle()?.value
@@ -127,6 +137,7 @@ fun AccountScreen(
         onOpenAdminAccessConflicts = onOpenAdminAccessConflicts,
         pushNotificationsSummary = pushNotificationsSummary,
         onOpenPushNotificationSettings = { openPushNotificationSettings(context) },
+        onOpenAccountDeletion = openAccountDeletion,
         verification = verification, onResendVerification = verificationModel::resend, onConfirmVerified = verificationModel::confirmVerified)
 }
 
@@ -147,6 +158,7 @@ internal fun AccountContent(
     onOpenAdminCollectionReviews: () -> Unit = {},
     onOpenAdminOrderIncidents: () -> Unit = {},
     onOpenAdminAccessConflicts: () -> Unit = {},
+    onOpenAccountDeletion: () -> Unit = {},
     verification: com.chaskifood.app.feature.auth.presentation.EmailVerificationUiState? = null,
     onResendVerification: () -> Unit = {},
     onConfirmVerified: () -> Unit = {},
@@ -358,6 +370,14 @@ internal fun AccountContent(
             subtitle = stringResource(R.string.feature_pending),
             enabled = false,
             onClick = {},
+        )
+
+        AccountMenuItem(
+            icon = Icons.Filled.DeleteForever,
+            title = stringResource(R.string.account_deletion_title),
+            subtitle = stringResource(R.string.account_deletion_subtitle),
+            titleColor = ChaskiError,
+            onClick = onOpenAccountDeletion,
         )
 
         AccountMenuItem(

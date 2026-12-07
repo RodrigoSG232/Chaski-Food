@@ -47,6 +47,8 @@
     <string name="section_more">MÁS</string>
     <string name="sign_out_title">Cerrar sesión</string>
     <string name="sign_out_subtitle">Cierra la sesión actual de tu cuenta</string>
+    <string name="account_deletion_title">Eliminar cuenta y datos</string>
+    <string name="account_deletion_subtitle">Abre el procedimiento público para solicitar la eliminación</string>
 
     <!-- Negocio (HU05) -->
     <string name="register_business_screen_title">Registro de Negocio</string>
